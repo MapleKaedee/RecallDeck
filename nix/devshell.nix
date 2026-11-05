@@ -1,6 +1,7 @@
 {
   pkgs,
   flutter,
+  androidSdk,
   treefmt,
   hooks,
   ...
@@ -10,6 +11,8 @@
     name = "RecallDeck";
     packages = [
       flutter
+      androidSdk
+      pkgs.jdk17
       pkgs.git
       pkgs.direnv
       pkgs.nix-direnv
@@ -22,6 +25,17 @@
       fi
     '';
   };
+
+  env = [
+    {
+      name = "ANDROID_HOME";
+      value = "${androidSdk}/libexec/android-sdk";
+    }
+    {
+      name = "JAVA_HOME";
+      value = "${pkgs.jdk17}";
+    }
+  ];
 
   commands = [
     {

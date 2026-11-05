@@ -9,7 +9,7 @@ Flutter dengan nama RecallDeck; fitur produk belum dibuat.
 - Git, direnv, dan nix-direnv **3.2.0 atau lebih baru** untuk aktivasi otomatis.
 - Browser untuk menjalankan versi Web. Brave dapat dipakai melalui `web-server`.
 
-Android Studio, Android SDK, dan Java **belum diperlukan** untuk alur Web.
+Android Studio **tidak diperlukan**. Android SDK dan Java disediakan Nix (lihat bagian Android).
 Flutter dan Dart disediakan oleh Nix; jangan memasang Dart terpisah atau memakai
 `flutter upgrade`. Versi toolchain mengikuti `flake.lock`.
 
@@ -137,17 +137,27 @@ Tinjau perubahan `flake.lock` dan uji kembali aplikasi di browser. Flutter dan D
 selalu diperbarui bersama melalui nixpkgs. Untuk memperbarui paket aplikasi,
 jalankan `flutter pub upgrade`, tinjau perubahan, dan simpan `pubspec.lock`.
 
-## Android: tahap berikutnya
+## Android
 
 Scaffold Android menggunakan Kotlin dengan application ID sementara
-`com.example.recalldeck` dan nama tampilan **RecallDeck**. Instalasi Android Studio,
-SDK, Java/JBR, serta emulator dikelola sendiri di host. Environment Nix tidak
-memasang atau mengatur komponen tersebut dan tidak mengubah konfigurasi global
-Flutter, Fish, maupun Android Studio.
+`com.example.recalldeck` dan nama tampilan **RecallDeck**. Android SDK (platform 36,
+build-tools 36.0.0, NDK 28.2.13676358, cmdline-tools) dan JDK 17 disediakan oleh
+`nix develop`; `ANDROID_HOME` dan `JAVA_HOME` diset otomatis. Lisensi SDK diterima
+lewat `android_sdk.accept_license` di `flake.nix`.
 
-Setelah Android Studio disiapkan, tentukan lokasi SDK dan JBR serta samakan Java
-yang digunakan terminal dan Gradle di IDE. Pemilihan SDK/NDK/CMake dan emulator,
-`flutter doctor` untuk Android, serta build APK akan diverifikasi pada tahap itu.
+```sh
+flutter build apk --debug
+```
+
+SDK berada di Nix store (read-only), jadi jangan menjalankan `sdkmanager --install`
+atau `flutter doctor --android-licenses`; ubah versi di `flake.nix`. Peringatan
+"Some Android licenses not accepted" dari `flutter doctor` dapat diabaikan jika build
+berhasil. Jangan jalankan `flutter config --android-sdk`: path Nix store akan
+tersimpan di konfigurasi global Flutter.
+
+Emulator belum disediakan. Gunakan perangkat fisik lewat `adb`, atau emulator dari
+Android Studio di host. Jika Android Studio dipakai sebagai IDE, arahkan SDK dan
+Gradle JDK-nya ke `$ANDROID_HOME` dan `$JAVA_HOME` dari `nix develop`.
 
 ## Referensi
 
