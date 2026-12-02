@@ -4,6 +4,18 @@ void main() {
   runApp(const RecallDeckApp());
 }
 
+String formatThousands(int n) {
+  final s = '$n';
+  var result = '';
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) {
+      result += ',';
+    }
+    result += s[i];
+  }
+  return result;
+}
+
 class RecallDeckApp extends StatelessWidget {
   const RecallDeckApp({super.key});
 
@@ -69,6 +81,10 @@ class HomePage extends StatelessWidget {
         dueCount: 6,
       ),
     ];
+    var totalCards = 0;
+    for (final deck in decks) {
+      totalCards += deck.cardCount;
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('RecallDeck'),
@@ -92,7 +108,7 @@ class HomePage extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      'Ringkasan',
+                      '${decks.length} decks · ${formatThousands(totalCards)} cards',
                       style: const TextStyle(
                         fontSize: 12,
                         color: Color(0xFF565862),
