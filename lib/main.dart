@@ -13,109 +13,232 @@ class RecallDeckApp extends StatelessWidget {
     return MaterialApp(
       title: 'RecallDeck',
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+        fontFamily: 'JetBrains Mono',
+        colorScheme: ColorScheme.fromSeed(seedColor: Color(0xFF1E50A2)),
+        scaffoldBackgroundColor: Color(0xFFF7F5EF),
       ),
-      home: const MyHomePage(title: 'RecallDeck'),
+      home: const HomePage(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
-
-  @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
-  }
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    const labelStyle = TextStyle(
+      fontSize: 12,
+      color: Color(0xFF565862),
+      fontWeight: FontWeight.w500,
+    );
+    const decks = [
+      Deck(
+        name: 'JLPT N5 Vocabulary',
+        cardCount: 684,
+        newCount: 10,
+        learnCount: 4,
+        dueCount: 38,
+      ),
+      Deck(
+        name: 'JLPT N4 Vocabulary',
+        cardCount: 632,
+        newCount: 15,
+        learnCount: 0,
+        dueCount: 12,
+      ),
+      Deck(
+        name: '日常会話',
+        cardCount: 148,
+        newCount: 5,
+        learnCount: 2,
+        dueCount: 0,
+      ),
+      Deck(
+        name: '漢字の基本',
+        cardCount: 240,
+        newCount: 0,
+        learnCount: 0,
+        dueCount: 0,
+      ),
+      Deck(
+        name: 'Food & Travel',
+        cardCount: 96,
+        newCount: 8,
+        learnCount: 0,
+        dueCount: 6,
+      ),
+    ];
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: const Text('RecallDeck'),
+        leading: IconButton(
+          icon: const Icon(Icons.menu),
+          onPressed: () {
+            // Handle menu button press
+          },
+        ),
+        actions: [IconButton(icon: const Icon(Icons.sync), onPressed: () {})],
+        backgroundColor: Color(0xFF1E50A2),
+        foregroundColor: Colors.white,
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 16, right: 12),
+            child: SizedBox(
+              height: 32,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Ringkasan',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF565862),
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      'New',
+                      textAlign: TextAlign.right,
+                      style: labelStyle,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      'Learn',
+                      textAlign: TextAlign.right,
+                      style: labelStyle,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      'Due',
+                      textAlign: TextAlign.right,
+                      style: labelStyle,
+                    ),
+                  ),
+                ],
+              ),
             ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: decks.length,
+              itemBuilder: (context, index) => DeckRow(deck: decks[index]),
+            ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () {},
+        backgroundColor: Color(0xFF1E50A2),
+        foregroundColor: Colors.white,
+        child: const Icon(Icons.add),
+      ),
+      bottomNavigationBar: const SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Text(
+            'Studied 24 cards in 4 min today',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: Color(0xFF565862),
+              height: 18 / 13,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class DeckRow extends StatelessWidget {
+  const DeckRow({super.key, required this.deck});
+
+  final Deck deck;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(left: 16, right: 12),
+      child: SizedBox(
+        height: 68,
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    deck.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: Color(0xFF1B1C22),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    '${deck.cardCount} cards',
+                    style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
+                  ),
+                ],
+              ),
+            ),
+            CountCell(count: deck.newCount, color: Color(0xFF1E50A2)),
+            CountCell(count: deck.learnCount, color: Color(0xFFBE3119)),
+            CountCell(count: deck.dueCount, color: Color(0xFF00763F)),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+    );
+  }
+}
+
+class Deck {
+  final String name;
+  final int cardCount;
+  final int newCount;
+  final int learnCount;
+  final int dueCount;
+
+  const Deck({
+    required this.name,
+    required this.cardCount,
+    required this.newCount,
+    required this.learnCount,
+    required this.dueCount,
+  });
+}
+
+class CountCell extends StatelessWidget {
+  const CountCell({super.key, required this.count, required this.color});
+
+  final int count;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 44,
+      child: Text(
+        '$count',
+        textAlign: TextAlign.right,
+        style: TextStyle(
+          fontSize: 15,
+          color: count == 0 ? Color(0xFF6C6E78) : color,
+          fontWeight: count == 0 ? FontWeight.w400 : FontWeight.w500,
+        ),
       ),
     );
   }
