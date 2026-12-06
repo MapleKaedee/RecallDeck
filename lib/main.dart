@@ -156,7 +156,9 @@ class DeckRow extends StatelessWidget {
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (context) => StudyPage(deck: deck)),
+          MaterialPageRoute(
+            builder: (context) => StudyPage(deck: deck, cards: demoCards),
+          ),
         );
       },
       child: Padding(
@@ -223,9 +225,10 @@ class CountCell extends StatelessWidget {
 }
 
 class StudyPage extends StatefulWidget {
-  const StudyPage({super.key, required this.deck});
+  const StudyPage({super.key, required this.deck, required this.cards});
 
   final Deck deck;
+  final List<StudyCard> cards;
 
   @override
   State<StudyPage> createState() => _StudyPageState();
@@ -243,10 +246,10 @@ class _StudyPageState extends State<StudyPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (index == demoCards.length) {
+    if (index == widget.cards.length) {
       return FinishedView(deck: widget.deck);
     }
-    final card = demoCards[index];
+    final card = widget.cards[index];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.deck.name),
