@@ -186,39 +186,47 @@ class DeckRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(left: 16, right: 12),
-      child: SizedBox(
-        height: 68,
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    deck.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Color(0xFF1B1C22),
-                      fontWeight: FontWeight.w700,
+    return InkWell(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (context) => StudyPage(deck: deck)),
+        );
+      },
+      child: Padding(
+        padding: EdgeInsets.only(left: 16, right: 12),
+        child: SizedBox(
+          height: 68,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      deck.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: Color(0xFF1B1C22),
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  SizedBox(height: 2),
-                  Text(
-                    '${deck.cardCount} cards',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
-                  ),
-                ],
+                    SizedBox(height: 2),
+                    Text(
+                      '${deck.cardCount} cards',
+                      style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            CountCell(count: deck.newCount, color: Color(0xFF1E50A2)),
-            CountCell(count: deck.learnCount, color: Color(0xFFBE3119)),
-            CountCell(count: deck.dueCount, color: Color(0xFF00763F)),
-          ],
+              CountCell(count: deck.newCount, color: Color(0xFF1E50A2)),
+              CountCell(count: deck.learnCount, color: Color(0xFFBE3119)),
+              CountCell(count: deck.dueCount, color: Color(0xFF00763F)),
+            ],
+          ),
         ),
       ),
     );
@@ -258,6 +266,130 @@ class CountCell extends StatelessWidget {
           fontSize: 15,
           color: count == 0 ? Color(0xFF6C6E78) : color,
           fontWeight: count == 0 ? FontWeight.w400 : FontWeight.w500,
+        ),
+      ),
+    );
+  }
+}
+
+class StudyPage extends StatefulWidget {
+  const StudyPage({super.key, required this.deck});
+
+  final Deck deck;
+
+  @override
+  State<StudyPage> createState() => _StudyPageState();
+}
+
+class _StudyPageState extends State<StudyPage> {
+  bool showAnswer = false;
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.deck.name),
+        backgroundColor: Color(0xFF1E50A2),
+        foregroundColor: Colors.white,
+      ),
+      body: Column(
+        children: [
+          Container(
+            height: 32,
+            color: Color(0xFFDDE5F3),
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '${widget.deck.newCount}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF1E50A2),
+                      ),
+                    ),
+                    SizedBox(width: 12),
+                    Text(
+                      '${widget.deck.learnCount}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFFBE3119),
+                      ),
+                    ),
+                    SizedBox(width: 12),
+                    Text(
+                      '${widget.deck.dueCount}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF00763F),
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  '00:12',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Color(0xFFDCD8CC)),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      '勉強',
+                      style: TextStyle(fontSize: 72, color: Color(0xFF1B1C22)),
+                    ),
+                    if (showAnswer)
+                      Text(
+                        'study; learning',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF1B1C22),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: SizedBox(
+          width: double.infinity,
+          height: 64,
+          child: FilledButton(
+            onPressed: () {
+              setState(() {
+                showAnswer = true;
+              });
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: Color(0xFF1E50A2),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(),
+            ),
+            child: Text(
+              'Show Answer',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+            ),
+          ),
         ),
       ),
     );
