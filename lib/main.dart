@@ -16,6 +16,10 @@ String formatThousands(int n) {
   return result;
 }
 
+String deckSummary(int deckCount, int cardCount) {
+  return '$deckCount decks · ${formatThousands(cardCount)} cards';
+}
+
 class RecallDeckApp extends StatelessWidget {
   const RecallDeckApp({super.key});
 
@@ -108,7 +112,7 @@ class HomePage extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '${decks.length} decks · ${formatThousands(totalCards)} cards',
+                      deckSummary(decks.length, totalCards),
                       style: const TextStyle(
                         fontSize: 12,
                         color: Color(0xFF565862),
