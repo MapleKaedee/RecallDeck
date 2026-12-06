@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'models.dart';
+import 'demo_data.dart';
+
 void main() {
   runApp(const RecallDeckApp());
 }
@@ -19,33 +22,6 @@ String formatThousands(int n) {
 String deckSummary(int deckCount, int cardCount) {
   return '$deckCount decks · ${formatThousands(cardCount)} cards';
 }
-
-const demoCards = [
-  StudyCard(
-    term: '勉強',
-    reading: 'べんきょう',
-    meaning: 'study; learning',
-    wordClass: 'Noun · suru verb',
-    example: '毎日、日本語を勉強します。',
-    translation: 'I study Japanese every day.',
-  ),
-  StudyCard(
-    term: '先生',
-    reading: 'せんせい',
-    meaning: 'teacher',
-    wordClass: 'Noun',
-    example: '先生は教室にいます。',
-    translation: 'The teacher is in the classroom.',
-  ),
-  StudyCard(
-    term: '食べる',
-    reading: 'たべる',
-    meaning: 'to eat',
-    wordClass: 'Ichidan verb',
-    example: '朝ご飯を食べます。',
-    translation: 'I eat breakfast.',
-  ),
-];
 
 class RecallDeckApp extends StatelessWidget {
   const RecallDeckApp({super.key});
@@ -75,45 +51,8 @@ class HomePage extends StatelessWidget {
       color: Color(0xFF565862),
       fontWeight: FontWeight.w500,
     );
-    const decks = [
-      Deck(
-        name: 'JLPT N5 Vocabulary',
-        cardCount: 684,
-        newCount: 10,
-        learnCount: 4,
-        dueCount: 38,
-      ),
-      Deck(
-        name: 'JLPT N4 Vocabulary',
-        cardCount: 632,
-        newCount: 15,
-        learnCount: 0,
-        dueCount: 12,
-      ),
-      Deck(
-        name: '日常会話',
-        cardCount: 148,
-        newCount: 5,
-        learnCount: 2,
-        dueCount: 0,
-      ),
-      Deck(
-        name: '漢字の基本',
-        cardCount: 240,
-        newCount: 0,
-        learnCount: 0,
-        dueCount: 0,
-      ),
-      Deck(
-        name: 'Food & Travel',
-        cardCount: 96,
-        newCount: 8,
-        learnCount: 0,
-        dueCount: 6,
-      ),
-    ];
     var totalCards = 0;
-    for (final deck in decks) {
+    for (final deck in demoDecks) {
       totalCards += deck.cardCount;
     }
     return Scaffold(
@@ -139,7 +78,7 @@ class HomePage extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      deckSummary(decks.length, totalCards),
+                      deckSummary(demoDecks.length, totalCards),
                       style: const TextStyle(
                         fontSize: 12,
                         color: Color(0xFF565862),
@@ -176,8 +115,8 @@ class HomePage extends StatelessWidget {
           ),
           Expanded(
             child: ListView.builder(
-              itemCount: decks.length,
-              itemBuilder: (context, index) => DeckRow(deck: decks[index]),
+              itemCount: demoDecks.length,
+              itemBuilder: (context, index) => DeckRow(deck: demoDecks[index]),
             ),
           ),
         ],
@@ -258,40 +197,6 @@ class DeckRow extends StatelessWidget {
       ),
     );
   }
-}
-
-class Deck {
-  final String name;
-  final int cardCount;
-  final int newCount;
-  final int learnCount;
-  final int dueCount;
-
-  const Deck({
-    required this.name,
-    required this.cardCount,
-    required this.newCount,
-    required this.learnCount,
-    required this.dueCount,
-  });
-}
-
-class StudyCard {
-  final String term;
-  final String reading;
-  final String meaning;
-  final String wordClass;
-  final String example;
-  final String translation;
-
-  const StudyCard({
-    required this.term,
-    required this.reading,
-    required this.meaning,
-    required this.wordClass,
-    required this.example,
-    required this.translation,
-  });
 }
 
 class CountCell extends StatelessWidget {
