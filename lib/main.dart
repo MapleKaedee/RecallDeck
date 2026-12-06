@@ -348,21 +348,23 @@ class _StudyPageState extends State<StudyPage> {
                   border: Border.all(color: Color(0xFFDCD8CC)),
                 ),
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    SizedBox(height: 136),
+                    Opacity(
+                      opacity: showAnswer ? 1 : 0,
+                      child: Text(
+                        'べんきょう',
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: Color(0xFF565862),
+                        ),
+                      ),
+                    ),
                     Text(
                       '勉強',
                       style: TextStyle(fontSize: 72, color: Color(0xFF1B1C22)),
                     ),
-                    if (showAnswer)
-                      Text(
-                        'study; learning',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF1B1C22),
-                        ),
-                      ),
+                    if (showAnswer) const AnswerDetails(),
                   ],
                 ),
               ),
@@ -374,23 +376,135 @@ class _StudyPageState extends State<StudyPage> {
         child: SizedBox(
           width: double.infinity,
           height: 64,
-          child: FilledButton(
-            onPressed: () {
-              setState(() {
-                showAnswer = true;
-              });
-            },
-            style: FilledButton.styleFrom(
-              backgroundColor: Color(0xFF1E50A2),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(),
-            ),
-            child: Text(
-              'Show Answer',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-            ),
+          child: showAnswer
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: RatingButton(
+                        label: 'Again',
+                        interval: '< 10 min',
+                        color: Color(0xFFBE3119),
+                      ),
+                    ),
+                    SizedBox(width: 2),
+                    Expanded(
+                      child: RatingButton(
+                        label: 'Hard',
+                        interval: '4 d',
+                        color: Color(0xFF4A4F5C),
+                      ),
+                    ),
+                    SizedBox(width: 2),
+                    Expanded(
+                      child: RatingButton(
+                        label: 'Good',
+                        interval: '9 d',
+                        color: Color(0xFF00763F),
+                      ),
+                    ),
+                    SizedBox(width: 2),
+                    Expanded(
+                      child: RatingButton(
+                        label: 'Easy',
+                        interval: '16 d',
+                        color: Color(0xFF1E50A2),
+                      ),
+                    ),
+                  ],
+                )
+              : FilledButton(
+                  onPressed: () {
+                    setState(() {
+                      showAnswer = true;
+                    });
+                  },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Color(0xFF1E50A2),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(),
+                  ),
+                  child: Text(
+                    'Show Answer',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class AnswerDetails extends StatelessWidget {
+  const AnswerDetails({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SizedBox(height: 12),
+        Container(width: 288, height: 1, color: Color(0xFFDCD8CC)),
+        SizedBox(height: 24),
+        Text(
+          'study; learning',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF1B1C22),
           ),
         ),
+        SizedBox(height: 4),
+        Text(
+          'Noun · suru verb',
+          style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
+        ),
+        SizedBox(height: 30),
+        Text(
+          '毎日、日本語を勉強します。',
+          style: TextStyle(fontSize: 16, color: Color(0xFF1B1C22)),
+        ),
+        SizedBox(height: 4),
+        Text(
+          'I study Japanese every day.',
+          style: TextStyle(fontSize: 14, color: Color(0xFF565862)),
+        ),
+      ],
+    );
+  }
+}
+
+class RatingButton extends StatelessWidget {
+  const RatingButton({
+    super.key,
+    required this.label,
+    required this.interval,
+    required this.color,
+  });
+
+  final String label;
+  final String interval;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton(
+      onPressed: () {},
+      style: FilledButton.styleFrom(
+        backgroundColor: color,
+        foregroundColor: Colors.white,
+        padding: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(interval, style: TextStyle(fontSize: 12)),
+          SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+          ),
+        ],
       ),
     );
   }
