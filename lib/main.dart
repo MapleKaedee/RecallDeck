@@ -20,6 +20,33 @@ String deckSummary(int deckCount, int cardCount) {
   return '$deckCount decks · ${formatThousands(cardCount)} cards';
 }
 
+const demoCards = [
+  StudyCard(
+    term: '勉強',
+    reading: 'べんきょう',
+    meaning: 'study; learning',
+    wordClass: 'Noun · suru verb',
+    example: '毎日、日本語を勉強します。',
+    translation: 'I study Japanese every day.',
+  ),
+  StudyCard(
+    term: '先生',
+    reading: 'せんせい',
+    meaning: 'teacher',
+    wordClass: 'Noun',
+    example: '先生は教室にいます。',
+    translation: 'The teacher is in the classroom.',
+  ),
+  StudyCard(
+    term: '食べる',
+    reading: 'たべる',
+    meaning: 'to eat',
+    wordClass: 'Ichidan verb',
+    example: '朝ご飯を食べます。',
+    translation: 'I eat breakfast.',
+  ),
+];
+
 class RecallDeckApp extends StatelessWidget {
   const RecallDeckApp({super.key});
 
@@ -249,6 +276,24 @@ class Deck {
   });
 }
 
+class StudyCard {
+  final String term;
+  final String reading;
+  final String meaning;
+  final String wordClass;
+  final String example;
+  final String translation;
+
+  const StudyCard({
+    required this.term,
+    required this.reading,
+    required this.meaning,
+    required this.wordClass,
+    required this.example,
+    required this.translation,
+  });
+}
+
 class CountCell extends StatelessWidget {
   const CountCell({super.key, required this.count, required this.color});
 
@@ -283,8 +328,20 @@ class StudyPage extends StatefulWidget {
 
 class _StudyPageState extends State<StudyPage> {
   bool showAnswer = false;
+  int index = 0;
+  void rate() {
+    setState(() {
+      index++;
+      showAnswer = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (index == demoCards.length) {
+      return FinishedView(deck: widget.deck);
+    }
+    final card = demoCards[index];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.deck.name),
@@ -353,7 +410,7 @@ class _StudyPageState extends State<StudyPage> {
                     Opacity(
                       opacity: showAnswer ? 1 : 0,
                       child: Text(
-                        'べんきょう',
+                        card.reading,
                         style: TextStyle(
                           fontSize: 16,
                           color: Color(0xFF565862),
@@ -361,10 +418,10 @@ class _StudyPageState extends State<StudyPage> {
                       ),
                     ),
                     Text(
-                      '勉強',
+                      card.term,
                       style: TextStyle(fontSize: 72, color: Color(0xFF1B1C22)),
                     ),
-                    if (showAnswer) const AnswerDetails(),
+                    if (showAnswer) AnswerDetails(card: card),
                   ],
                 ),
               ),
@@ -385,6 +442,7 @@ class _StudyPageState extends State<StudyPage> {
                         label: 'Again',
                         interval: '< 10 min',
                         color: Color(0xFFBE3119),
+                        onPressed: rate,
                       ),
                     ),
                     SizedBox(width: 2),
@@ -393,6 +451,7 @@ class _StudyPageState extends State<StudyPage> {
                         label: 'Hard',
                         interval: '4 d',
                         color: Color(0xFF4A4F5C),
+                        onPressed: rate,
                       ),
                     ),
                     SizedBox(width: 2),
@@ -401,6 +460,7 @@ class _StudyPageState extends State<StudyPage> {
                         label: 'Good',
                         interval: '9 d',
                         color: Color(0xFF00763F),
+                        onPressed: rate,
                       ),
                     ),
                     SizedBox(width: 2),
@@ -409,6 +469,7 @@ class _StudyPageState extends State<StudyPage> {
                         label: 'Easy',
                         interval: '16 d',
                         color: Color(0xFF1E50A2),
+                        onPressed: rate,
                       ),
                     ),
                   ],
@@ -435,8 +496,64 @@ class _StudyPageState extends State<StudyPage> {
   }
 }
 
+class FinishedView extends StatelessWidget {
+  const FinishedView({super.key, required this.deck});
+
+  final Deck deck;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(deck.name),
+        backgroundColor: Color(0xFF1E50A2),
+        foregroundColor: Colors.white,
+      ),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'お疲れさま',
+              style: TextStyle(fontSize: 44, color: Color(0xFF1B1C22)),
+            ),
+            SizedBox(height: 8),
+            Text(
+              'Good work! This deck is done for today.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, color: Color(0xFF565862)),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: SizedBox(
+          width: double.infinity,
+          height: 64,
+          child: FilledButton(
+            onPressed: () {
+              Navigator.pop(context);
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: Color(0xFF1E50A2),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(),
+            ),
+            child: Text(
+              'Back to decks',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class AnswerDetails extends StatelessWidget {
-  const AnswerDetails({super.key});
+  const AnswerDetails({super.key, required this.card});
+
+  final StudyCard card;
 
   @override
   Widget build(BuildContext context) {
@@ -446,7 +563,7 @@ class AnswerDetails extends StatelessWidget {
         Container(width: 288, height: 1, color: Color(0xFFDCD8CC)),
         SizedBox(height: 24),
         Text(
-          'study; learning',
+          card.meaning,
           style: TextStyle(
             fontSize: 22,
             fontWeight: FontWeight.w500,
@@ -455,17 +572,17 @@ class AnswerDetails extends StatelessWidget {
         ),
         SizedBox(height: 4),
         Text(
-          'Noun · suru verb',
+          card.wordClass,
           style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
         ),
         SizedBox(height: 30),
         Text(
-          '毎日、日本語を勉強します。',
+          card.example,
           style: TextStyle(fontSize: 16, color: Color(0xFF1B1C22)),
         ),
         SizedBox(height: 4),
         Text(
-          'I study Japanese every day.',
+          card.translation,
           style: TextStyle(fontSize: 14, color: Color(0xFF565862)),
         ),
       ],
@@ -479,16 +596,18 @@ class RatingButton extends StatelessWidget {
     required this.label,
     required this.interval,
     required this.color,
+    required this.onPressed,
   });
 
   final String label;
   final String interval;
   final Color color;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     return FilledButton(
-      onPressed: () {},
+      onPressed: onPressed,
       style: FilledButton.styleFrom(
         backgroundColor: color,
         foregroundColor: Colors.white,
