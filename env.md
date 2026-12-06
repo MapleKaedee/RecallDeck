@@ -9,9 +9,10 @@ Flutter dengan nama RecallDeck; fitur produk belum dibuat.
 - Git, direnv, dan nix-direnv **3.2.0 atau lebih baru** untuk aktivasi otomatis.
 - Browser untuk menjalankan versi Web. Brave dapat dipakai melalui `web-server`.
 
-Android Studio **tidak diperlukan**. Android SDK dan Java disediakan Nix (lihat bagian Android).
-Flutter dan Dart disediakan oleh Nix; jangan memasang Dart terpisah atau memakai
-`flutter upgrade`. Versi toolchain mengikuti `flake.lock`.
+- Android Studio untuk Android SDK, JDK, dan emulator (lihat bagian Android).
+
+Nix hanya menyediakan Flutter dan Dart; jangan memasang Dart terpisah atau memakai
+`flutter upgrade`. Versi Flutter mengikuti `flake.lock`.
 
 ## Mulai
 
@@ -140,24 +141,60 @@ jalankan `flutter pub upgrade`, tinjau perubahan, dan simpan `pubspec.lock`.
 ## Android
 
 Scaffold Android menggunakan Kotlin dengan application ID sementara
-`com.example.recalldeck` dan nama tampilan **RecallDeck**. Android SDK (platform 36,
-build-tools 36.0.0, NDK 28.2.13676358, cmdline-tools) dan JDK 17 disediakan oleh
-`nix develop`; `ANDROID_HOME` dan `JAVA_HOME` diset otomatis. Lisensi SDK diterima
-lewat `android_sdk.accept_license` di `flake.nix`.
+`com.example.recalldeck` dan nama tampilan **RecallDeck**. Android SDK, JDK, dan
+emulator berasal dari Android Studio di host, bukan dari Nix. Flutter menemukan SDK
+di `~/Android/Sdk` secara otomatis.
+
+Pasang paket berikut lewat Android Studio > Settings > Languages & Frameworks >
+Android SDK, dengan **Show Package Details** dicentang. Versinya mengikuti default
+Flutter 3.50: `compileSdk` dan `targetSdk` 36, `minSdk` 24.
+
+| Tab           | Paket                                                                 |
+| ------------- | --------------------------------------------------------------------- |
+| SDK Platforms | Android 16.0 ("Baklava") > Android SDK Platform 36                    |
+| SDK Platforms | Android 16.0 ("Baklava") > Google APIs Intel x86_64 Atom System Image |
+| SDK Tools     | Android SDK Build-Tools 36.0.0                                        |
+| SDK Tools     | NDK (Side by side) 28.2.13676358                                      |
+| SDK Tools     | Android SDK Command-line Tools (latest)                               |
+| SDK Tools     | Android Emulator dan Android SDK Platform-Tools                       |
+
+Platform 36 dan NDK yang belum terpasang diunduh otomatis oleh Gradle saat build
+pertama (sekitar 700 MB).
+
+Platform 36 dan NDK yang belum terpasang diunduh otomatis oleh Gradle saat build
+pertama (sekitar 700 MB).
+
+Setelah itu, jalankan satu kali di dalam `nix develop`. Ganti path jika Android
+Studio dipasang di folder lain:
+
+```sh
+flutter config --android-studio-dir ~/Applications/android-studio
+flutter doctor --android-licenses
+flutter doctor
+```
+
+`--android-studio-dir` membuat Flutter memakai JDK bawaan Android Studio (`jbr/`).
+Konfigurasi ini tersimpan di `~/.config/flutter/settings`, di luar repo. Jika folder
+Android Studio dipindah, semua perintah `flutter` gagal dengan "Could not find the
+Android Studio installation", termasuk `flutter config`. Perbaiki path
+`android-studio-dir` langsung di file tersebut.
 
 ```sh
 flutter build apk --debug
 ```
 
-SDK berada di Nix store (read-only), jadi jangan menjalankan `sdkmanager --install`
-atau `flutter doctor --android-licenses`; ubah versi di `flake.nix`. Peringatan
-"Some Android licenses not accepted" dari `flutter doctor` dapat diabaikan jika build
-berhasil. Jangan jalankan `flutter config --android-sdk`: path Nix store akan
-tersimpan di konfigurasi global Flutter.
+### Emulator
 
-Emulator belum disediakan. Gunakan perangkat fisik lewat `adb`, atau emulator dari
-Android Studio di host. Jika Android Studio dipakai sebagai IDE, arahkan SDK dan
-Gradle JDK-nya ke `$ANDROID_HOME` dan `$JAVA_HOME` dari `nix develop`.
+Emulator memerlukan KVM: `/dev/kvm` harus ada dan dapat ditulis user. Buat perangkat
+di Android Studio > Device Manager, misalnya Pixel 7 dengan Android 16 (API 36,
+x86_64). Nyalakan emulator dari Device Manager, lalu jalankan:
+
+```sh
+flutter run
+```
+
+Build Gradle pertama memakan beberapa menit. Jika ditanya perangkat, pilih
+emulatornya. Perangkat fisik lewat `adb` juga dapat dipakai.
 
 ## Referensi
 
