@@ -20,7 +20,9 @@ String formatThousands(int n) {
 }
 
 String deckSummary(int deckCount, int cardCount) {
-  return '$deckCount decks · ${formatThousands(cardCount)} cards';
+  final deckLabel = deckCount == 1 ? 'deck' : 'decks';
+  final cardLabel = cardCount == 1 ? 'card' : 'cards';
+  return '$deckCount $deckLabel · ${formatThousands(cardCount)} $cardLabel';
 }
 
 class RecallDeckApp extends StatelessWidget {
