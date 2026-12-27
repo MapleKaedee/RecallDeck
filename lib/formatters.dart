@@ -75,3 +75,28 @@ String cardInfoSummary(BrowserCard card) {
       : 'reviewed ${formatThousands(card.reviewCount)} times';
   return '$status · $reviews';
 }
+
+String reviewActivitySummary(int totalReviews, int dayCount) {
+  final reviewLabel = totalReviews == 1 ? 'review' : 'reviews';
+  final avg = dayCount > 0 ? (totalReviews / dayCount).round() : 0;
+  return '${formatThousands(totalReviews)} $reviewLabel · '
+      '${formatThousands(avg)} per day';
+}
+
+List<int> cardCountPercentages(
+  int newCount,
+  int learningCount,
+  int youngCount,
+  int matureCount,
+) {
+  final total = newCount + learningCount + youngCount + matureCount;
+  if (total == 0) {
+    return const [0, 0, 0, 0];
+  }
+  return [
+    (newCount * 100 / total).round(),
+    (learningCount * 100 / total).round(),
+    (youngCount * 100 / total).round(),
+    (matureCount * 100 / total).round(),
+  ];
+}

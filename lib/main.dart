@@ -6,12 +6,14 @@ import 'demo_data.dart';
 import 'formatters.dart';
 import 'models.dart';
 import 'sidebar.dart';
+import 'statistics_page.dart';
 
 export 'card_browser_page.dart';
 export 'card_editor_page.dart';
 export 'delete_dialog.dart';
 export 'formatters.dart';
 export 'sidebar.dart';
+export 'statistics_page.dart';
 
 void main() {
   runApp(const RecallDeckApp());
@@ -131,8 +133,9 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
           });
         },
       ),
-      AppDestination.statistics => StatisticsPlaceholderPage(
+      AppDestination.statistics => StatisticsPage(
         key: const ValueKey(AppDestination.statistics),
+        decks: widget.decks,
         drawer: sidebar,
       ),
     };
@@ -268,86 +271,6 @@ class HomePage extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class StatisticsPlaceholderPage extends StatelessWidget {
-  const StatisticsPlaceholderPage({super.key, this.drawer});
-
-  final Widget? drawer;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      drawer: drawer,
-      drawerScrimColor: const Color(0x66000000),
-      appBar: AppBar(
-        leading: const _DrawerMenuButton(),
-        titleSpacing: 8,
-        title: const _AllDecksTitle(subtitle: 'Statistics'),
-        backgroundColor: const Color(0xFF1E50A2),
-        foregroundColor: Colors.white,
-      ),
-      body: const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Statistics',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF1B1C22),
-              ),
-            ),
-            SizedBox(height: 6),
-            Text(
-              'Coming soon',
-              style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AllDecksTitle extends StatelessWidget {
-  const _AllDecksTitle({required this.subtitle});
-
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'All decks',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
-                height: 22 / 18,
-              ),
-            ),
-            Icon(Icons.arrow_drop_down, size: 24),
-          ],
-        ),
-        Text(
-          subtitle,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w400,
-            height: 17 / 13,
-            color: Colors.white.withValues(alpha: 0.85),
-          ),
-        ),
-      ],
     );
   }
 }

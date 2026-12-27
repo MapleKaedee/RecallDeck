@@ -85,3 +85,72 @@ class BrowserCard {
     );
   }
 }
+
+enum ReviewActivityRange { days30, months3, year1 }
+
+class ReviewActivitySeries {
+  final List<int> bars;
+  final int dayCount;
+  final int yMax;
+  final String startLabel;
+  final String midLabel;
+  final String endLabel;
+
+  const ReviewActivitySeries({
+    required this.bars,
+    required this.dayCount,
+    required this.yMax,
+    required this.startLabel,
+    required this.midLabel,
+    required this.endLabel,
+  });
+
+  int get totalReviews {
+    var total = 0;
+    for (final value in bars) {
+      total += value;
+    }
+    return total;
+  }
+}
+
+class DeckProgress {
+  final String deckName;
+  final int learnedPercent;
+
+  const DeckProgress({required this.deckName, required this.learnedPercent});
+}
+
+class DeckStatistics {
+  final int reviewedToday;
+  final int studyMinutes;
+  final int recallRatePercent;
+  final int newCount;
+  final int learningCount;
+  final int youngCount;
+  final int matureCount;
+  final Map<ReviewActivityRange, ReviewActivitySeries> activityByRange;
+  final List<DeckProgress> progressRows;
+
+  const DeckStatistics({
+    required this.reviewedToday,
+    required this.studyMinutes,
+    required this.recallRatePercent,
+    required this.newCount,
+    required this.learningCount,
+    required this.youngCount,
+    required this.matureCount,
+    required this.activityByRange,
+    required this.progressRows,
+  });
+
+  int get totalCards => newCount + learningCount + youngCount + matureCount;
+
+  int get learnedPercent {
+    final total = totalCards;
+    if (total == 0) {
+      return 0;
+    }
+    return ((youngCount + matureCount) * 100 / total).round();
+  }
+}
