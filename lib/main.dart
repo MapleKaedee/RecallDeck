@@ -57,6 +57,7 @@ class RecallDeckShell extends StatefulWidget {
 
 class _RecallDeckShellState extends State<RecallDeckShell> {
   AppDestination _destination = AppDestination.decks;
+  bool _isOffline = false;
   late List<BrowserCard> _browserCards;
 
   @override
@@ -93,6 +94,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       selected: _destination,
       dueTodayCount: totalDueToday(widget.decks),
       syncStatus: widget.syncStatus,
+      isOffline: _isOffline,
       onSelect: (destination) {
         setState(() {
           _destination = destination;
@@ -106,6 +108,12 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         decks: widget.decks,
         cards: widget.cards,
         drawer: sidebar,
+        isOffline: _isOffline,
+        onToggleOffline: () {
+          setState(() {
+            _isOffline = !_isOffline;
+          });
+        },
         onAddCard: () => _openNewCardFromHome(context),
       ),
       AppDestination.cardBrowser => CardBrowserPage(
@@ -171,12 +179,16 @@ class HomePage extends StatelessWidget {
     this.decks = demoDecks,
     this.cards = demoCards,
     this.drawer,
+    this.isOffline = false,
+    this.onToggleOffline,
     this.onAddCard,
   });
 
   final List<Deck> decks;
   final List<StudyCard> cards;
   final Widget? drawer;
+  final bool isOffline;
+  final VoidCallback? onToggleOffline;
   final VoidCallback? onAddCard;
 
   @override
@@ -187,18 +199,80 @@ class HomePage extends StatelessWidget {
       fontWeight: FontWeight.w500,
     );
     final totalCards = totalCardsCount(decks);
+    final dueToday = totalDueToday(decks);
     return Scaffold(
       drawer: drawer,
       drawerScrimColor: const Color(0x66000000),
       appBar: AppBar(
-        title: const Text('RecallDeck'),
         leading: const _DrawerMenuButton(),
-        actions: [IconButton(icon: const Icon(Icons.sync), onPressed: () {})],
+        titleSpacing: 8,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'RecallDeck',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w500,
+                height: 22 / 18,
+              ),
+            ),
+            Text(
+              homeDueSubtitle(dueToday),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w400,
+                height: 17 / 13,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            key: const Key('home_sync_button'),
+            icon: Icon(isOffline ? Icons.cloud_off_outlined : Icons.sync),
+            tooltip: isOffline ? 'Offline' : 'Sync',
+            onPressed: onToggleOffline ?? () {},
+          ),
+        ],
         backgroundColor: Color(0xFF1E50A2),
         foregroundColor: Colors.white,
       ),
       body: Column(
         children: [
+          if (isOffline)
+            Container(
+              key: const Key('offline_notice_banner'),
+              width: double.infinity,
+              constraints: const BoxConstraints(minHeight: 52),
+              color: const Color(0xFFECE9E0),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.cloud_off_outlined,
+                    size: 24,
+                    color: Color(0xFF565862),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      "You're offline. Reviews are saved on this device and "
+                      'sync when you reconnect.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        height: 18 / 12,
+                        color: Color(0xFF1B1C22),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.only(left: 16, right: 12),
             child: SizedBox(

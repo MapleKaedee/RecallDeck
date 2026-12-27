@@ -79,12 +79,14 @@ class RecallDeckSidebar extends StatelessWidget {
     required this.onSelect,
     required this.dueTodayCount,
     this.syncStatus = 'Synced 2 min ago',
+    this.isOffline = false,
   });
 
   final AppDestination selected;
   final ValueChanged<AppDestination> onSelect;
   final int dueTodayCount;
   final String syncStatus;
+  final bool isOffline;
 
   void _handleTap(BuildContext context, AppDestination destination) {
     Navigator.pop(context);
@@ -199,15 +201,15 @@ class RecallDeckSidebar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.cloud_done,
+                    Icon(
+                      isOffline ? Icons.cloud_off_outlined : Icons.cloud_done,
                       size: 24,
-                      color: Color(0xFF565862),
+                      color: const Color(0xFF565862),
                     ),
                     const SizedBox(width: 32),
                     Expanded(
                       child: Text(
-                        syncStatus,
+                        isOffline ? 'Offline · saved on device' : syncStatus,
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w400,

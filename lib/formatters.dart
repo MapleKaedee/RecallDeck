@@ -100,3 +100,13 @@ List<int> cardCountPercentages(
     (matureCount * 100 / total).round(),
   ];
 }
+
+String homeDueSubtitle(int dueCount) {
+  if (dueCount <= 0) {
+    return 'All caught up';
+  }
+  final cardLabel = dueCount == 1 ? 'card' : 'cards';
+  final minutes = (dueCount / 7).round().clamp(1, 9999);
+  return '${formatThousands(dueCount)} $cardLabel due '
+      '(${formatThousands(minutes)} min)';
+}
