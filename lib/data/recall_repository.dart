@@ -566,8 +566,12 @@ class RecallRepository {
     });
   }
 
-  Future<void> importCatalogDeck(CatalogDeck catalogDeck) async {
+  Future<void> importCatalogDeck(
+    CatalogDeck catalogDeck, {
+    List<BrowserCard>? cards,
+  }) async {
     final nowMs = _clock().millisecondsSinceEpoch;
+    final cardsToInsert = cards ?? catalogDeck.sampleCards;
     await db.transaction((txn) async {
       final existing = await txn.query(
         'decks',
@@ -584,9 +588,10 @@ class RecallRepository {
         'slug': catalogDeck.slug,
         'created_at': nowMs,
       });
-      for (var i = 0; i < catalogDeck.sampleCards.length; i++) {
-        final card = catalogDeck.sampleCards[i];
-        await txn.insert('cards', {
+      final batch = txn.batch();
+      for (var i = 0; i < cardsToInsert.length; i++) {
+        final card = cardsToInsert[i];
+        batch.insert('cards', {
           'id': card.id,
           'deck_id': deckId,
           'term': card.term,
@@ -600,9 +605,10 @@ class RecallRepository {
           'interval_days': 0,
           'ease_factor': 2.5,
           'review_count': 0,
-          'created_at': nowMs + (catalogDeck.sampleCards.length - i),
+          'created_at': nowMs + (cardsToInsert.length - i),
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
+      await batch.commit(noResult: true);
     });
   }
 

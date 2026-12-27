@@ -15,7 +15,12 @@ class DownloadDecksPage extends StatefulWidget {
       'kanji-basics',
     },
     this.isOffline = false,
+    this.isLoading = false,
+    this.errorMessage,
+    this.downloadingSlugs = const {},
     this.onToggleOffline,
+    this.onRetry,
+    this.onRefresh,
     this.onDownloadDeck,
     this.drawer,
   });
@@ -24,7 +29,12 @@ class DownloadDecksPage extends StatefulWidget {
   final List<String> levels;
   final Set<String> downloadedSlugs;
   final bool isOffline;
+  final bool isLoading;
+  final String? errorMessage;
+  final Set<String> downloadingSlugs;
   final VoidCallback? onToggleOffline;
+  final VoidCallback? onRetry;
+  final Future<void> Function()? onRefresh;
   final ValueChanged<CatalogDeck>? onDownloadDeck;
   final Widget? drawer;
 
@@ -65,7 +75,11 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
   }
 
   bool get _effectiveOffline =>
-      widget.onToggleOffline != null ? widget.isOffline : _isOffline;
+      (widget.onToggleOffline != null ||
+          widget.onRetry != null ||
+          widget.onRefresh != null)
+      ? widget.isOffline
+      : _isOffline;
 
   Set<String> get _effectiveDownloadedSlugs =>
       widget.onDownloadDeck != null ? widget.downloadedSlugs : _downloadedSlugs;
@@ -77,6 +91,14 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
       setState(() {
         _isOffline = !_isOffline;
       });
+    }
+  }
+
+  void _handleRetry() {
+    if (widget.onRetry != null) {
+      widget.onRetry!();
+    } else {
+      _handleToggleOffline();
     }
   }
 
@@ -101,11 +123,55 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
   Widget build(BuildContext context) {
     final isOffline = _effectiveOffline;
     final downloadedSlugs = _effectiveDownloadedSlugs;
+    final effectiveLevel =
+        (_selectedLevel != null && widget.levels.contains(_selectedLevel))
+        ? _selectedLevel
+        : null;
     final filteredDecks = filterCatalogDecks(
       widget.catalogDecks,
       query: _query,
-      level: _selectedLevel,
+      level: effectiveLevel,
     );
+    final subtitle = widget.isLoading
+        ? 'Loading catalog...'
+        : isOffline
+        ? 'Offline'
+        : widget.errorMessage != null
+        ? 'Unable to load catalog'
+        : catalogDeckCountLabel(filteredDecks.length);
+
+    final listContent = filteredDecks.isEmpty
+        ? LayoutBuilder(
+            builder: (context, constraints) => ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                SizedBox(
+                  height: constraints.maxHeight,
+                  child: const Center(
+                    child: Text(
+                      'No decks found',
+                      style: TextStyle(fontSize: 14, color: Color(0xFF565862)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        : ListView.builder(
+            physics: widget.onRefresh != null
+                ? const AlwaysScrollableScrollPhysics()
+                : null,
+            itemCount: filteredDecks.length,
+            itemBuilder: (context, index) {
+              final deck = filteredDecks[index];
+              return _CatalogDeckRow(
+                deck: deck,
+                isDownloaded: downloadedSlugs.contains(deck.slug),
+                isDownloading: widget.downloadingSlugs.contains(deck.slug),
+                onDownload: () => _handleDownload(deck),
+              );
+            },
+          );
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F5EF),
@@ -138,9 +204,7 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
               ),
             ),
             Text(
-              isOffline
-                  ? 'Offline'
-                  : catalogDeckCountLabel(filteredDecks.length),
+              subtitle,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w400,
@@ -151,22 +215,55 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
           ],
         ),
         actions: [
-          IconButton(
-            key: const Key('download_offline_toggle'),
-            icon: Icon(
-              isOffline ? Icons.cloud_off_outlined : Icons.wifi_outlined,
+          if (widget.onRefresh != null)
+            IconButton(
+              key: const Key('download_refresh_button'),
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh catalog',
+              onPressed: widget.isLoading ? null : () => widget.onRefresh!(),
+            )
+          else
+            IconButton(
+              key: const Key('download_offline_toggle'),
+              icon: Icon(
+                isOffline ? Icons.cloud_off_outlined : Icons.wifi_outlined,
+              ),
+              tooltip: isOffline ? 'Go online' : 'Simulate offline',
+              onPressed: _handleToggleOffline,
             ),
-            tooltip: isOffline ? 'Go online' : 'Simulate offline',
-            onPressed: _handleToggleOffline,
-          ),
         ],
         backgroundColor: const Color(0xFF1E50A2),
         foregroundColor: Colors.white,
       ),
-      body: isOffline
-          ? _OfflineBody(onRetry: _handleToggleOffline)
+      body: widget.isLoading && widget.catalogDecks.isEmpty
+          ? const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(
+                    key: Key('download_loading_indicator'),
+                    color: Color(0xFF1E50A2),
+                  ),
+                  SizedBox(height: 12),
+                  Text(
+                    'Loading decks...',
+                    style: TextStyle(fontSize: 14, color: Color(0xFF565862)),
+                  ),
+                ],
+              ),
+            )
+          : isOffline
+          ? _OfflineBody(onRetry: _handleRetry)
+          : widget.errorMessage != null
+          ? _ErrorBody(message: widget.errorMessage!, onRetry: _handleRetry)
           : Column(
               children: [
+                if (widget.isLoading)
+                  const LinearProgressIndicator(
+                    minHeight: 2,
+                    color: Color(0xFF1E50A2),
+                    backgroundColor: Color(0xFFDDE5F3),
+                  ),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -233,7 +330,7 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
                       _FilterChip(
                         itemKey: const Key('catalog_filter_all'),
                         label: 'All',
-                        isSelected: _selectedLevel == null,
+                        isSelected: effectiveLevel == null,
                         onTap: () => setState(() => _selectedLevel = null),
                       ),
                       for (final level in widget.levels) ...[
@@ -241,7 +338,7 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
                         _FilterChip(
                           itemKey: Key('catalog_filter_$level'),
                           label: level,
-                          isSelected: _selectedLevel == level,
+                          isSelected: effectiveLevel == level,
                           onTap: () => setState(() => _selectedLevel = level),
                         ),
                       ],
@@ -254,27 +351,13 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
                   color: Color(0xFFDCD8CC),
                 ),
                 Expanded(
-                  child: filteredDecks.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'No decks found',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Color(0xFF565862),
-                            ),
-                          ),
+                  child: widget.onRefresh != null
+                      ? RefreshIndicator(
+                          color: const Color(0xFF1E50A2),
+                          onRefresh: widget.onRefresh!,
+                          child: listContent,
                         )
-                      : ListView.builder(
-                          itemCount: filteredDecks.length,
-                          itemBuilder: (context, index) {
-                            final deck = filteredDecks[index];
-                            return _CatalogDeckRow(
-                              deck: deck,
-                              isDownloaded: downloadedSlugs.contains(deck.slug),
-                              onDownload: () => _handleDownload(deck),
-                            );
-                          },
-                        ),
+                      : listContent,
                 ),
               ],
             ),
@@ -327,11 +410,13 @@ class _CatalogDeckRow extends StatelessWidget {
   const _CatalogDeckRow({
     required this.deck,
     required this.isDownloaded,
+    required this.isDownloading,
     required this.onDownload,
   });
 
   final CatalogDeck deck;
   final bool isDownloaded;
+  final bool isDownloading;
   final VoidCallback onDownload;
 
   @override
@@ -434,6 +519,33 @@ class _CatalogDeckRow extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            )
+          else if (isDownloading)
+            FilledButton.icon(
+              key: Key('catalog_downloading_${deck.slug}'),
+              onPressed: null,
+              style: FilledButton.styleFrom(
+                disabledBackgroundColor: const Color(0xFFDDE5F3),
+                disabledForegroundColor: const Color(0xFF1E50A2),
+                minimumSize: const Size(0, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              icon: const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Color(0xFF1E50A2),
+                ),
+              ),
+              label: const Text(
+                'Downloading',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
               ),
             )
           else
@@ -575,6 +687,87 @@ class _OfflineBody extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ErrorBody extends StatelessWidget {
+  const _ErrorBody({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: const BoxDecoration(
+                color: Color(0xFFECE9E0),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.error_outline,
+                size: 32,
+                color: Color(0xFF565862),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Unable to load catalog',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF1B1C22),
+              ),
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  height: 18 / 13,
+                  color: Color(0xFF565862),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              key: const Key('download_retry_button'),
+              onPressed: onRetry,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF1E50A2),
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text(
+                'Try again',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  height: 20 / 15,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

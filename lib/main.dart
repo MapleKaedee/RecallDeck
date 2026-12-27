@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 
 import 'card_browser_page.dart';
 import 'card_editor_page.dart';
+import 'config/supabase_config.dart';
 import 'data/app_database.dart';
+import 'data/catalog_api_client.dart';
 import 'data/recall_repository.dart';
 import 'data/srs_scheduler.dart';
 import 'demo_data.dart';
@@ -15,7 +17,9 @@ import 'statistics_page.dart';
 
 export 'card_browser_page.dart';
 export 'card_editor_page.dart';
+export 'config/supabase_config.dart';
 export 'data/app_database.dart';
+export 'data/catalog_api_client.dart';
 export 'data/recall_repository.dart';
 export 'data/srs_scheduler.dart';
 export 'delete_dialog.dart';
@@ -32,13 +36,23 @@ Future<void> main() async {
     repository = RecallRepository(db);
     await repository.seedIfEmpty();
   }
-  runApp(RecallDeckApp(repository: repository));
+  final supabaseConfig = SupabaseConfig.fromEnvironment();
+  final catalogApiClient = supabaseConfig == null
+      ? null
+      : CatalogApiClient(
+          baseUrl: supabaseConfig.url,
+          publishableKey: supabaseConfig.publishableKey,
+        );
+  runApp(
+    RecallDeckApp(repository: repository, catalogApiClient: catalogApiClient),
+  );
 }
 
 class RecallDeckApp extends StatelessWidget {
-  const RecallDeckApp({super.key, this.repository});
+  const RecallDeckApp({super.key, this.repository, this.catalogApiClient});
 
   final RecallRepository? repository;
+  final CatalogApiClient? catalogApiClient;
 
   // This widget is the root of your application.
   @override
@@ -54,6 +68,7 @@ class RecallDeckApp extends StatelessWidget {
         decks: demoDecks,
         cards: demoCards,
         repository: repository,
+        catalogApiClient: catalogApiClient,
       ),
     );
   }
@@ -68,6 +83,7 @@ class RecallDeckShell extends StatefulWidget {
     this.catalogDecks = demoCatalogDecks,
     this.storageStatus = 'Stored locally · Offline ready',
     this.repository,
+    this.catalogApiClient,
   });
 
   final List<Deck> decks;
@@ -76,15 +92,31 @@ class RecallDeckShell extends StatefulWidget {
   final List<CatalogDeck> catalogDecks;
   final String storageStatus;
   final RecallRepository? repository;
+  final CatalogApiClient? catalogApiClient;
 
   @override
   State<RecallDeckShell> createState() => _RecallDeckShellState();
 }
 
 class _RecallDeckShellState extends State<RecallDeckShell> {
+  static const _knownCatalogLevels = <String>[
+    'N5',
+    'N4',
+    'N3',
+    'N2',
+    'N1',
+    'Kanji',
+    'Conversation',
+  ];
+
   AppDestination _destination = AppDestination.decks;
   bool _isCatalogOffline = false;
   bool _isLoading = false;
+  List<CatalogDeck> _catalogDecks = const [];
+  bool _hasLoadedCatalog = false;
+  bool _isCatalogLoading = false;
+  String? _catalogErrorMessage;
+  Set<String> _downloadingSlugs = <String>{};
   late List<Deck> _decks;
   late List<BrowserCard> _browserCards;
   DeckStatistics _allDeckStats = demoAllDeckStatistics;
@@ -105,6 +137,18 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
   @override
   void didUpdateWidget(covariant RecallDeckShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.catalogApiClient != oldWidget.catalogApiClient) {
+      _catalogDecks = const [];
+      _hasLoadedCatalog = false;
+      _isCatalogLoading = false;
+      _isCatalogOffline = false;
+      _catalogErrorMessage = null;
+      _downloadingSlugs = <String>{};
+      if (widget.catalogApiClient != null &&
+          _destination == AppDestination.downloadDecks) {
+        _loadCatalog();
+      }
+    }
     if (widget.repository != oldWidget.repository) {
       if (widget.repository != null) {
         _isLoading = true;
@@ -208,17 +252,145 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     await _reloadFromRepository();
   }
 
-  Future<void> _handleDownloadDeck(CatalogDeck catalogDeck) async {
-    final repo = widget.repository;
-    if (repo != null) {
-      await repo.importCatalogDeck(catalogDeck);
-      await _reloadFromRepository();
+  List<String> _deriveCatalogLevels(List<CatalogDeck> decks) {
+    final present = decks.map((deck) => deck.level).toSet();
+    final ordered = <String>[
+      for (final level in _knownCatalogLevels)
+        if (present.contains(level)) level,
+    ];
+    final extras =
+        present.where((level) => !_knownCatalogLevels.contains(level)).toList()
+          ..sort();
+    return [...ordered, ...extras];
+  }
+
+  Future<void> _loadCatalog({bool force = false}) async {
+    final apiClient = widget.catalogApiClient;
+    if (apiClient == null) {
       return;
     }
+    if (_isCatalogLoading || (_hasLoadedCatalog && !force)) {
+      return;
+    }
+    setState(() {
+      _isCatalogLoading = true;
+      _isCatalogOffline = false;
+      _catalogErrorMessage = null;
+    });
+    try {
+      final decks = await apiClient.fetchCatalogDecks();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _catalogDecks = decks;
+        _hasLoadedCatalog = true;
+        _isCatalogLoading = false;
+        _isCatalogOffline = false;
+        _catalogErrorMessage = null;
+      });
+    } on CatalogOfflineException {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isCatalogLoading = false;
+        _isCatalogOffline = true;
+        _catalogErrorMessage = null;
+      });
+    } on CatalogApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isCatalogLoading = false;
+        _isCatalogOffline = false;
+        _catalogErrorMessage = error.message;
+      });
+    }
+  }
+
+  Future<void> _handleDownloadDeck(CatalogDeck catalogDeck) async {
     final alreadyExists = _decks.any(
       (deck) => deck.sourceSlug == catalogDeck.slug,
     );
-    if (alreadyExists) {
+    if (alreadyExists || _downloadingSlugs.contains(catalogDeck.slug)) {
+      return;
+    }
+
+    final repo = widget.repository;
+    final apiClient = widget.catalogApiClient;
+    if (apiClient != null) {
+      setState(() {
+        _downloadingSlugs = {..._downloadingSlugs, catalogDeck.slug};
+      });
+      try {
+        final cards = await apiClient.fetchDeckCards(catalogDeck);
+        if (!mounted) {
+          return;
+        }
+        if (repo != null) {
+          await repo.importCatalogDeck(catalogDeck, cards: cards);
+          await _reloadFromRepository();
+        } else {
+          setState(() {
+            _decks = [
+              ..._decks,
+              Deck(
+                name: catalogDeck.name,
+                sourceSlug: catalogDeck.slug,
+                cardCount: cards.isNotEmpty
+                    ? cards.length
+                    : catalogDeck.cardCount,
+                newCount:
+                    (cards.isNotEmpty ? cards.length : catalogDeck.cardCount)
+                        .clamp(0, 20),
+                learnCount: 0,
+                dueCount: 0,
+              ),
+            ];
+            if (cards.isNotEmpty) {
+              _browserCards = [...cards, ..._browserCards];
+            }
+          });
+        }
+      } on CatalogOfflineException {
+        if (!mounted) {
+          return;
+        }
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Unable to download ${catalogDeck.name}: no internet connection.',
+            ),
+          ),
+        );
+      } on CatalogApiException catch (error) {
+        if (!mounted) {
+          return;
+        }
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Unable to download ${catalogDeck.name}: ${error.message}',
+            ),
+          ),
+        );
+      } finally {
+        if (mounted) {
+          setState(() {
+            final next = Set<String>.of(_downloadingSlugs)
+              ..remove(catalogDeck.slug);
+            _downloadingSlugs = next;
+          });
+        }
+      }
+      return;
+    }
+
+    if (repo != null) {
+      await repo.importCatalogDeck(catalogDeck);
+      await _reloadFromRepository();
       return;
     }
     setState(() {
@@ -303,6 +475,9 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         setState(() {
           _destination = destination;
         });
+        if (destination == AppDestination.downloadDecks) {
+          _loadCatalog();
+        }
       },
     );
 
@@ -318,6 +493,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
           setState(() {
             _destination = AppDestination.downloadDecks;
           });
+          _loadCatalog();
         },
         onAddCard: () => _openNewCardFromHome(context),
       ),
@@ -337,19 +513,35 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         statsByDeck: _statsByDeck,
         drawer: sidebar,
       ),
-      AppDestination.downloadDecks => DownloadDecksPage(
-        key: const ValueKey(AppDestination.downloadDecks),
-        catalogDecks: widget.catalogDecks,
-        downloadedSlugs: downloadedSlugs,
-        isOffline: _isCatalogOffline,
-        onToggleOffline: () {
-          setState(() {
-            _isCatalogOffline = !_isCatalogOffline;
-          });
-        },
-        onDownloadDeck: _handleDownloadDeck,
-        drawer: sidebar,
-      ),
+      AppDestination.downloadDecks =>
+        widget.catalogApiClient != null
+            ? DownloadDecksPage(
+                key: const ValueKey(AppDestination.downloadDecks),
+                catalogDecks: _catalogDecks,
+                levels: _deriveCatalogLevels(_catalogDecks),
+                downloadedSlugs: downloadedSlugs,
+                isOffline: _isCatalogOffline,
+                isLoading: _isCatalogLoading,
+                errorMessage: _catalogErrorMessage,
+                downloadingSlugs: _downloadingSlugs,
+                onRetry: () => _loadCatalog(force: true),
+                onRefresh: () => _loadCatalog(force: true),
+                onDownloadDeck: _handleDownloadDeck,
+                drawer: sidebar,
+              )
+            : DownloadDecksPage(
+                key: const ValueKey(AppDestination.downloadDecks),
+                catalogDecks: widget.catalogDecks,
+                downloadedSlugs: downloadedSlugs,
+                isOffline: _isCatalogOffline,
+                onToggleOffline: () {
+                  setState(() {
+                    _isCatalogOffline = !_isCatalogOffline;
+                  });
+                },
+                onDownloadDeck: _handleDownloadDeck,
+                drawer: sidebar,
+              ),
     };
 
     return AnimatedSwitcher(

@@ -84,6 +84,29 @@ class BrowserCard {
     this.reviewCount = 0,
   });
 
+  factory BrowserCard.fromCatalogJson(
+    Map<String, dynamic> json, {
+    required String deckName,
+  }) {
+    final rawKey = json['card_key'];
+    final id = (rawKey is String && rawKey.isNotEmpty)
+        ? rawKey
+        : json['id'].toString();
+    return BrowserCard(
+      id: id,
+      term: json['term'] as String,
+      reading: json['reading'] as String,
+      meaning: json['meaning'] as String,
+      dueLabel: 'New',
+      dueStatus: CardDueStatus.newCard,
+      deckName: deckName,
+      wordClass: (json['word_class'] as String?) ?? '',
+      example: (json['example'] as String?) ?? '',
+      translation: (json['translation'] as String?) ?? '',
+      reviewCount: 0,
+    );
+  }
+
   BrowserCard copyWith({
     String? id,
     String? term,
@@ -188,6 +211,9 @@ class CatalogDeck {
   final String description;
   final String level;
   final int cardCount;
+  final String authorName;
+  final bool isOfficial;
+  final int version;
   final List<BrowserCard> sampleCards;
 
   const CatalogDeck({
@@ -196,6 +222,22 @@ class CatalogDeck {
     required this.description,
     required this.level,
     required this.cardCount,
+    this.authorName = 'RecallDeck',
+    this.isOfficial = true,
+    this.version = 1,
     this.sampleCards = const [],
   });
+
+  factory CatalogDeck.fromJson(Map<String, dynamic> json) {
+    return CatalogDeck(
+      slug: json['slug'] as String,
+      name: json['name'] as String,
+      description: (json['description'] as String?) ?? '',
+      level: json['level'] as String,
+      cardCount: (json['card_count'] as num?)?.toInt() ?? 0,
+      authorName: (json['author_name'] as String?) ?? 'RecallDeck',
+      isOfficial: (json['is_official'] as bool?) ?? true,
+      version: (json['version'] as num?)?.toInt() ?? 1,
+    );
+  }
 }

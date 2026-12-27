@@ -1,5 +1,6 @@
 # Local environment
 /.env.local
+/.env.json
 
 # Flutter and Dart
 .dart_tool/
@@ -13,6 +14,7 @@ coverage/
 /android/app/debug/
 /android/app/profile/
 /android/app/release/
+/android/.kotlin/
 
 # Editors and temporary files
 *.iml
