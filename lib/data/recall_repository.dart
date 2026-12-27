@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import '../demo_data.dart';
 import '../formatters.dart';
 import '../models.dart';
+import 'deck_package.dart';
 import 'srs_scheduler.dart';
 
 class RecallSnapshot {
@@ -610,6 +611,91 @@ class RecallRepository {
       }
       await batch.commit(noResult: true);
     });
+  }
+
+  Future<DeckPackage> exportDeckPackage(String deckName) async {
+    final deckRows = await db.query(
+      'decks',
+      columns: ['id', 'name'],
+      where: 'name = ?',
+      whereArgs: [deckName],
+      limit: 1,
+    );
+    if (deckRows.isEmpty) {
+      throw StateError('Deck "$deckName" not found.');
+    }
+    final deckId = deckRows.first['id']! as int;
+    final cardRows = await db.query(
+      'cards',
+      columns: [
+        'term',
+        'reading',
+        'meaning',
+        'word_class',
+        'example',
+        'translation',
+      ],
+      where: 'deck_id = ?',
+      whereArgs: [deckId],
+      orderBy: 'created_at ASC, id ASC',
+    );
+    return DeckPackage(
+      exportedAt: _clock().toUtc(),
+      deckName: deckRows.first['name']! as String,
+      cards: cardRows
+          .map(
+            (row) => DeckPackageCard(
+              term: row['term']! as String,
+              reading: row['reading']! as String,
+              meaning: row['meaning']! as String,
+              wordClass: row['word_class']! as String,
+              example: row['example']! as String,
+              translation: row['translation']! as String,
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Future<int> importDeckPackage(
+    DeckPackage package, {
+    String? targetDeckName,
+  }) async {
+    final resolvedDeckName = (targetDeckName ?? package.deckName).trim();
+    if (resolvedDeckName.isEmpty) {
+      throw ArgumentError('Target deck name cannot be empty.');
+    }
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final deckId = await _ensureDeckId(txn, resolvedDeckName, nowMs);
+      final maxRow = await txn.rawQuery(
+        'SELECT COALESCE(MAX(created_at), 0) AS max_ts FROM cards',
+      );
+      final maxTs = Sqflite.firstIntValue(maxRow) ?? 0;
+      final baseTs = math.max(nowMs, maxTs + 1);
+      final batch = txn.batch();
+      for (var i = 0; i < package.cards.length; i++) {
+        final card = package.cards[i];
+        batch.insert('cards', {
+          'id': 'imp_${baseTs}_$i',
+          'deck_id': deckId,
+          'term': card.term,
+          'reading': card.reading,
+          'meaning': card.meaning,
+          'word_class': card.wordClass,
+          'example': card.example,
+          'translation': card.translation,
+          'state': 'new',
+          'due_at': null,
+          'interval_days': 0,
+          'ease_factor': 2.5,
+          'review_count': 0,
+          'created_at': baseTs + (package.cards.length - i),
+        });
+      }
+      await batch.commit(noResult: true);
+    });
+    return package.cards.length;
   }
 
   Future<void> recordReview({

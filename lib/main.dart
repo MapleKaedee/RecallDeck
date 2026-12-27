@@ -6,11 +6,14 @@ import 'card_editor_page.dart';
 import 'config/supabase_config.dart';
 import 'data/app_database.dart';
 import 'data/catalog_api_client.dart';
+import 'data/deck_file_service.dart';
+import 'data/deck_package.dart';
 import 'data/recall_repository.dart';
 import 'data/srs_scheduler.dart';
 import 'demo_data.dart';
 import 'download_decks_page.dart';
 import 'formatters.dart';
+import 'import_deck_dialog.dart';
 import 'models.dart';
 import 'sidebar.dart';
 import 'statistics_page.dart';
@@ -20,11 +23,14 @@ export 'card_editor_page.dart';
 export 'config/supabase_config.dart';
 export 'data/app_database.dart';
 export 'data/catalog_api_client.dart';
+export 'data/deck_file_service.dart';
+export 'data/deck_package.dart';
 export 'data/recall_repository.dart';
 export 'data/srs_scheduler.dart';
 export 'delete_dialog.dart';
 export 'download_decks_page.dart';
 export 'formatters.dart';
+export 'import_deck_dialog.dart';
 export 'sidebar.dart';
 export 'statistics_page.dart';
 
@@ -44,15 +50,25 @@ Future<void> main() async {
           publishableKey: supabaseConfig.publishableKey,
         );
   runApp(
-    RecallDeckApp(repository: repository, catalogApiClient: catalogApiClient),
+    RecallDeckApp(
+      repository: repository,
+      catalogApiClient: catalogApiClient,
+      deckFileService: const PlatformDeckFileService(),
+    ),
   );
 }
 
 class RecallDeckApp extends StatelessWidget {
-  const RecallDeckApp({super.key, this.repository, this.catalogApiClient});
+  const RecallDeckApp({
+    super.key,
+    this.repository,
+    this.catalogApiClient,
+    this.deckFileService,
+  });
 
   final RecallRepository? repository;
   final CatalogApiClient? catalogApiClient;
+  final DeckFileService? deckFileService;
 
   // This widget is the root of your application.
   @override
@@ -69,6 +85,7 @@ class RecallDeckApp extends StatelessWidget {
         cards: demoCards,
         repository: repository,
         catalogApiClient: catalogApiClient,
+        deckFileService: deckFileService,
       ),
     );
   }
@@ -84,6 +101,7 @@ class RecallDeckShell extends StatefulWidget {
     this.storageStatus = 'Stored locally · Offline ready',
     this.repository,
     this.catalogApiClient,
+    this.deckFileService,
   });
 
   final List<Deck> decks;
@@ -93,6 +111,7 @@ class RecallDeckShell extends StatefulWidget {
   final String storageStatus;
   final RecallRepository? repository;
   final CatalogApiClient? catalogApiClient;
+  final DeckFileService? deckFileService;
 
   @override
   State<RecallDeckShell> createState() => _RecallDeckShellState();
@@ -451,6 +470,167 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     });
   }
 
+  DeckFileService get _effectiveDeckFileService =>
+      widget.deckFileService ?? const PlatformDeckFileService();
+
+  Future<void> _handleExportDeck(BuildContext context, Deck deck) async {
+    final repo = widget.repository;
+    try {
+      final DeckPackage package;
+      if (repo != null) {
+        package = await repo.exportDeckPackage(deck.name);
+      } else {
+        final cards = _browserCards
+            .where((card) => card.deckName == deck.name)
+            .map(
+              (card) => DeckPackageCard(
+                term: card.term,
+                reading: card.reading,
+                meaning: card.meaning,
+                wordClass: card.wordClass,
+                example: card.example,
+                translation: card.translation,
+              ),
+            )
+            .toList();
+        package = DeckPackage(
+          exportedAt: DateTime.now().toUtc(),
+          deckName: deck.name,
+          cards: cards,
+        );
+      }
+      if (!mounted) {
+        return;
+      }
+      if (package.cards.isEmpty) {
+        ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+          const SnackBar(content: Text('This deck has no cards to export.')),
+        );
+        return;
+      }
+      final bytes = DeckPackageCodec.encode(package);
+      final fileName = DeckPackageCodec.suggestFileName(deck.name);
+      await _effectiveDeckFileService.shareDeckFile(
+        fileName: fileName,
+        bytes: bytes,
+        subject: 'RecallDeck: ${deck.name}',
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(
+        this.context,
+      )?.showSnackBar(SnackBar(content: Text('Unable to export deck: $error')));
+    }
+  }
+
+  Future<void> _handleImportDeck(BuildContext context) async {
+    final PickedDeckFile? picked;
+    try {
+      picked = await _effectiveDeckFileService.pickDeckFile();
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(
+        this.context,
+      )?.showSnackBar(SnackBar(content: Text('Unable to open file: $error')));
+      return;
+    }
+    if (picked == null || !mounted) {
+      return;
+    }
+
+    final DeckPackage package;
+    try {
+      package = DeckPackageCodec.decodeBytes(picked.bytes);
+    } on DeckPackageFormatException catch (error) {
+      ScaffoldMessenger.maybeOf(this.context)
+          ?.showSnackBar(SnackBar(content: Text(error.message)));
+      return;
+    }
+
+    final chosenName = await showImportDeckDialog(
+      this.context,
+      package: package,
+      existingDeckNames: _decks.map((deck) => deck.name).toList(),
+    );
+    if (chosenName == null || !mounted) {
+      return;
+    }
+
+    final repo = widget.repository;
+    if (repo != null) {
+      await repo.importDeckPackage(package, targetDeckName: chosenName);
+      await _reloadFromRepository();
+    } else {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final importedCards = <BrowserCard>[
+        for (var i = 0; i < package.cards.length; i++)
+          BrowserCard(
+            id: 'imp_${nowMs}_$i',
+            term: package.cards[i].term,
+            reading: package.cards[i].reading,
+            meaning: package.cards[i].meaning,
+            dueLabel: 'New',
+            dueStatus: CardDueStatus.newCard,
+            deckName: chosenName,
+            wordClass: package.cards[i].wordClass,
+            example: package.cards[i].example,
+            translation: package.cards[i].translation,
+            reviewCount: 0,
+          ),
+      ];
+      setState(() {
+        final existingIndex = _decks.indexWhere(
+          (deck) => deck.name == chosenName,
+        );
+        if (existingIndex >= 0) {
+          final existing = _decks[existingIndex];
+          _decks = [
+            for (var i = 0; i < _decks.length; i++)
+              if (i == existingIndex)
+                Deck(
+                  name: existing.name,
+                  cardCount: existing.cardCount + importedCards.length,
+                  newCount: existing.newCount + importedCards.length,
+                  learnCount: existing.learnCount,
+                  dueCount: existing.dueCount,
+                  sourceSlug: existing.sourceSlug,
+                )
+              else
+                _decks[i],
+          ];
+        } else {
+          _decks = [
+            ..._decks,
+            Deck(
+              name: chosenName,
+              cardCount: importedCards.length,
+              newCount: importedCards.length,
+              learnCount: 0,
+              dueCount: 0,
+            ),
+          ];
+        }
+        _browserCards = [...importedCards, ..._browserCards];
+      });
+    }
+
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Imported ${cardCountLabel(package.cards.length)} '
+          'into "$chosenName"',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -496,6 +676,8 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
           _loadCatalog();
         },
         onAddCard: () => _openNewCardFromHome(context),
+        onImportDeck: () => _handleImportDeck(context),
+        onExportDeck: (deck) => _handleExportDeck(context, deck),
       ),
       AppDestination.cardBrowser => CardBrowserPage(
         key: const ValueKey(AppDestination.cardBrowser),
@@ -579,6 +761,8 @@ class HomePage extends StatelessWidget {
     this.onOpenDeck,
     this.onOpenDownloadDecks,
     this.onAddCard,
+    this.onImportDeck,
+    this.onExportDeck,
   });
 
   final List<Deck> decks;
@@ -588,6 +772,166 @@ class HomePage extends StatelessWidget {
   final ValueChanged<Deck>? onOpenDeck;
   final VoidCallback? onOpenDownloadDecks;
   final VoidCallback? onAddCard;
+  final VoidCallback? onImportDeck;
+  final ValueChanged<Deck>? onExportDeck;
+
+  void _showDeckExportPicker(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Text(
+                'Export deck (.rdeck)',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1B1C22),
+                ),
+              ),
+            ),
+            if (decks.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
+                child: Text(
+                  'No decks to export.',
+                  style: TextStyle(fontSize: 14, color: Color(0xFF565862)),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: decks.length,
+                  itemBuilder: (context, index) {
+                    final deck = decks[index];
+                    return ListTile(
+                      leading: const Icon(
+                        Icons.ios_share_outlined,
+                        color: Color(0xFF1E50A2),
+                      ),
+                      title: Text(
+                        deck.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF1B1C22),
+                        ),
+                      ),
+                      subtitle: Text(
+                        cardCountLabel(deck.cardCount),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF565862),
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        onExportDeck?.call(deck);
+                      },
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showDeckActionsSheet(BuildContext context, Deck deck) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    deck.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1B1C22),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    cardCountLabel(deck.cardCount),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF565862),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ListTile(
+              key: const Key('deck_action_study'),
+              leading: const Icon(
+                Icons.play_arrow_outlined,
+                color: Color(0xFF1E50A2),
+              ),
+              title: const Text(
+                'Study deck',
+                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                if (onOpenDeck != null) {
+                  onOpenDeck!(deck);
+                } else {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => StudyPage(deck: deck, cards: cards),
+                    ),
+                  );
+                }
+              },
+            ),
+            ListTile(
+              key: const Key('deck_action_export'),
+              leading: const Icon(
+                Icons.ios_share_outlined,
+                color: Color(0xFF1E50A2),
+              ),
+              title: const Text(
+                'Export deck (.rdeck)',
+                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                onExportDeck?.call(deck);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -633,6 +977,63 @@ class HomePage extends StatelessWidget {
             icon: const Icon(Icons.download_outlined),
             tooltip: 'Download decks',
             onPressed: onOpenDownloadDecks ?? () {},
+          ),
+          PopupMenuButton<String>(
+            key: const Key('home_more_menu'),
+            icon: const Icon(Icons.more_vert),
+            tooltip: 'More options',
+            color: Colors.white,
+            onSelected: (value) {
+              if (value == 'import') {
+                onImportDeck?.call();
+              } else if (value == 'export') {
+                _showDeckExportPicker(context);
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem<String>(
+                value: 'import',
+                key: Key('home_menu_import_deck'),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.file_open_outlined,
+                      size: 20,
+                      color: Color(0xFF565862),
+                    ),
+                    SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        'Import deck (.rdeck)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'export',
+                key: Key('home_menu_export_deck'),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.ios_share_outlined,
+                      size: 20,
+                      color: Color(0xFF565862),
+                    ),
+                    SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        'Export deck (.rdeck)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
         backgroundColor: Color(0xFF1E50A2),
@@ -692,6 +1093,7 @@ class HomePage extends StatelessWidget {
                   deck: deck,
                   cards: cards,
                   onTap: onOpenDeck == null ? null : () => onOpenDeck!(deck),
+                  onLongPress: () => _showDeckActionsSheet(context, deck),
                 );
               },
             ),
@@ -728,15 +1130,18 @@ class DeckRow extends StatelessWidget {
     required this.deck,
     this.cards = demoCards,
     this.onTap,
+    this.onLongPress,
   });
 
   final Deck deck;
   final List<StudyCard> cards;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
+      onLongPress: onLongPress,
       onTap:
           onTap ??
           () {
