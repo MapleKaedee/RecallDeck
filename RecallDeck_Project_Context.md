@@ -10,14 +10,15 @@ RecallDeck is an Android application for learning Japanese vocabulary through **
 - **Study Session:** Presents flashcards, reveals answers, and lets users rate their recall with **Again**, **Hard**, **Good**, or **Easy**.
 - **Card Browser:** Allows users to browse, search, create, edit, and delete cards.
 - **Statistics:** Shows card counts, review activity, and learning progress.
-- **Sidebar:** Provides navigation between Deck List, Card Browser, and Statistics.
+- **Download Decks:** Lets users browse and download new decks from the online catalog into local storage.
+- **Sidebar:** Provides navigation between Deck List, Card Browser, Statistics, and Download Decks.
 
 ## Technology
 
 - **Flutter / Dart:** Android application and user interface.
-- **Supabase:** Cloud backend and database.
-- **REST API:** Communication between the application and Supabase.
-- **SQLite:** Local data storage for offline use.
+- **SQLite:** Local data storage for all user decks, cards, and review history so the app works fully offline.
+- **Supabase:** Online read-only deck catalog backend (tables exposed as JSON).
+- **REST API:** Communication between the application and Supabase when browsing or downloading new decks.
 - **Android Studio:** Provides Android SDK, JDK, and emulator.
 
 ## Current Status

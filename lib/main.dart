@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'card_browser_page.dart';
 import 'card_editor_page.dart';
 import 'demo_data.dart';
+import 'download_decks_page.dart';
 import 'formatters.dart';
 import 'models.dart';
 import 'sidebar.dart';
@@ -11,6 +12,7 @@ import 'statistics_page.dart';
 export 'card_browser_page.dart';
 export 'card_editor_page.dart';
 export 'delete_dialog.dart';
+export 'download_decks_page.dart';
 export 'formatters.dart';
 export 'sidebar.dart';
 export 'statistics_page.dart';
@@ -43,13 +45,15 @@ class RecallDeckShell extends StatefulWidget {
     this.decks = demoDecks,
     this.cards = demoCards,
     this.browserCards = demoBrowserCards,
-    this.syncStatus = 'Synced 2 min ago',
+    this.catalogDecks = demoCatalogDecks,
+    this.storageStatus = 'Stored locally · Offline ready',
   });
 
   final List<Deck> decks;
   final List<StudyCard> cards;
   final List<BrowserCard> browserCards;
-  final String syncStatus;
+  final List<CatalogDeck> catalogDecks;
+  final String storageStatus;
 
   @override
   State<RecallDeckShell> createState() => _RecallDeckShellState();
@@ -57,18 +61,23 @@ class RecallDeckShell extends StatefulWidget {
 
 class _RecallDeckShellState extends State<RecallDeckShell> {
   AppDestination _destination = AppDestination.decks;
-  bool _isOffline = false;
+  bool _isCatalogOffline = false;
+  late List<Deck> _decks;
   late List<BrowserCard> _browserCards;
 
   @override
   void initState() {
     super.initState();
+    _decks = List<Deck>.of(widget.decks);
     _browserCards = List<BrowserCard>.of(widget.browserCards);
   }
 
   @override
   void didUpdateWidget(covariant RecallDeckShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.decks != oldWidget.decks) {
+      _decks = List<Deck>.of(widget.decks);
+    }
     if (widget.browserCards != oldWidget.browserCards) {
       _browserCards = List<BrowserCard>.of(widget.browserCards);
     }
@@ -76,9 +85,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
 
   Future<void> _openNewCardFromHome(BuildContext context) async {
     final result = await Navigator.of(context).push<CardEditorResult>(
-      MaterialPageRoute(
-        builder: (context) => CardEditorPage(decks: widget.decks),
-      ),
+      MaterialPageRoute(builder: (context) => CardEditorPage(decks: _decks)),
     );
     if (!mounted || result is! CardEditorSaved) {
       return;
@@ -88,13 +95,42 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     });
   }
 
+  void _handleDownloadDeck(CatalogDeck catalogDeck) {
+    final alreadyExists = _decks.any(
+      (deck) => deck.sourceSlug == catalogDeck.slug,
+    );
+    if (alreadyExists) {
+      return;
+    }
+    setState(() {
+      _decks = [
+        ..._decks,
+        Deck(
+          name: catalogDeck.name,
+          sourceSlug: catalogDeck.slug,
+          cardCount: catalogDeck.cardCount,
+          newCount: catalogDeck.cardCount.clamp(0, 20),
+          learnCount: 0,
+          dueCount: 0,
+        ),
+      ];
+      if (catalogDeck.sampleCards.isNotEmpty) {
+        _browserCards = [...catalogDeck.sampleCards, ..._browserCards];
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final downloadedSlugs = _decks
+        .map((deck) => deck.sourceSlug)
+        .whereType<String>()
+        .toSet();
+
     final sidebar = RecallDeckSidebar(
       selected: _destination,
-      dueTodayCount: totalDueToday(widget.decks),
-      syncStatus: widget.syncStatus,
-      isOffline: _isOffline,
+      dueTodayCount: totalDueToday(_decks),
+      storageStatus: widget.storageStatus,
       onSelect: (destination) {
         setState(() {
           _destination = destination;
@@ -105,13 +141,12 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     final Widget page = switch (_destination) {
       AppDestination.decks => HomePage(
         key: const ValueKey(AppDestination.decks),
-        decks: widget.decks,
+        decks: _decks,
         cards: widget.cards,
         drawer: sidebar,
-        isOffline: _isOffline,
-        onToggleOffline: () {
+        onOpenDownloadDecks: () {
           setState(() {
-            _isOffline = !_isOffline;
+            _destination = AppDestination.downloadDecks;
           });
         },
         onAddCard: () => _openNewCardFromHome(context),
@@ -119,7 +154,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       AppDestination.cardBrowser => CardBrowserPage(
         key: const ValueKey(AppDestination.cardBrowser),
         cards: _browserCards,
-        decks: widget.decks,
+        decks: _decks,
         drawer: sidebar,
         onCreateCard: (card) {
           setState(() {
@@ -143,7 +178,20 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       ),
       AppDestination.statistics => StatisticsPage(
         key: const ValueKey(AppDestination.statistics),
-        decks: widget.decks,
+        decks: _decks,
+        drawer: sidebar,
+      ),
+      AppDestination.downloadDecks => DownloadDecksPage(
+        key: const ValueKey(AppDestination.downloadDecks),
+        catalogDecks: widget.catalogDecks,
+        downloadedSlugs: downloadedSlugs,
+        isOffline: _isCatalogOffline,
+        onToggleOffline: () {
+          setState(() {
+            _isCatalogOffline = !_isCatalogOffline;
+          });
+        },
+        onDownloadDeck: _handleDownloadDeck,
         drawer: sidebar,
       ),
     };
@@ -179,16 +227,14 @@ class HomePage extends StatelessWidget {
     this.decks = demoDecks,
     this.cards = demoCards,
     this.drawer,
-    this.isOffline = false,
-    this.onToggleOffline,
+    this.onOpenDownloadDecks,
     this.onAddCard,
   });
 
   final List<Deck> decks;
   final List<StudyCard> cards;
   final Widget? drawer;
-  final bool isOffline;
-  final VoidCallback? onToggleOffline;
+  final VoidCallback? onOpenDownloadDecks;
   final VoidCallback? onAddCard;
 
   @override
@@ -231,10 +277,10 @@ class HomePage extends StatelessWidget {
         ),
         actions: [
           IconButton(
-            key: const Key('home_sync_button'),
-            icon: Icon(isOffline ? Icons.cloud_off_outlined : Icons.sync),
-            tooltip: isOffline ? 'Offline' : 'Sync',
-            onPressed: onToggleOffline ?? () {},
+            key: const Key('home_download_button'),
+            icon: const Icon(Icons.download_outlined),
+            tooltip: 'Download decks',
+            onPressed: onOpenDownloadDecks ?? () {},
           ),
         ],
         backgroundColor: Color(0xFF1E50A2),
@@ -242,37 +288,6 @@ class HomePage extends StatelessWidget {
       ),
       body: Column(
         children: [
-          if (isOffline)
-            Container(
-              key: const Key('offline_notice_banner'),
-              width: double.infinity,
-              constraints: const BoxConstraints(minHeight: 52),
-              color: const Color(0xFFECE9E0),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: const Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.cloud_off_outlined,
-                    size: 24,
-                    color: Color(0xFF565862),
-                  ),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      "You're offline. Reviews are saved on this device and "
-                      'sync when you reconnect.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                        height: 18 / 12,
-                        color: Color(0xFF1B1C22),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           Padding(
             padding: const EdgeInsets.only(left: 16, right: 12),
             child: SizedBox(

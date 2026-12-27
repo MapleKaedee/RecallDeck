@@ -4,6 +4,7 @@ class Deck {
   final int newCount;
   final int learnCount;
   final int dueCount;
+  final String? sourceSlug;
 
   const Deck({
     required this.name,
@@ -11,6 +12,7 @@ class Deck {
     required this.newCount,
     required this.learnCount,
     required this.dueCount,
+    this.sourceSlug,
   });
 }
 
@@ -153,4 +155,22 @@ class DeckStatistics {
     }
     return ((youngCount + matureCount) * 100 / total).round();
   }
+}
+
+class CatalogDeck {
+  final String slug;
+  final String name;
+  final String description;
+  final String level;
+  final int cardCount;
+  final List<BrowserCard> sampleCards;
+
+  const CatalogDeck({
+    required this.slug,
+    required this.name,
+    required this.description,
+    required this.level,
+    required this.cardCount,
+    this.sampleCards = const [],
+  });
 }

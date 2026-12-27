@@ -40,7 +40,8 @@ void main() {
       expect(find.text('Deck List'), findsOneWidget);
       expect(find.text('Card Browser'), findsOneWidget);
       expect(find.text('Statistics'), findsOneWidget);
-      expect(find.text('Synced 2 min ago'), findsOneWidget);
+      expect(find.text('Download Decks'), findsOneWidget);
+      expect(find.text('Stored locally · Offline ready'), findsOneWidget);
 
       expect(
         itemBackground(tester, 'sidebar_item_decks'),
@@ -52,6 +53,10 @@ void main() {
       );
       expect(
         itemBackground(tester, 'sidebar_item_statistics'),
+        Colors.transparent,
+      );
+      expect(
+        itemBackground(tester, 'sidebar_item_download_decks'),
         Colors.transparent,
       );
 
@@ -132,6 +137,40 @@ void main() {
 
       expect(find.byType(RecallDeckSidebar), findsNothing);
       expect(find.text('5 decks · 1,800 cards'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    '03 Sidebar – Download Decks highlights active item after navigating',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const RecallDeckApp());
+
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('sidebar_item_download_decks')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RecallDeckSidebar), findsNothing);
+      expect(find.text('Download decks'), findsOneWidget);
+      expect(find.text('6 decks available'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+
+      expect(
+        itemBackground(tester, 'sidebar_item_download_decks'),
+        const Color(0xFFDDE5F3),
+      );
+      expect(itemBackground(tester, 'sidebar_item_decks'), Colors.transparent);
+      expect(
+        itemBackground(tester, 'sidebar_item_card_browser'),
+        Colors.transparent,
+      );
+      expect(
+        itemBackground(tester, 'sidebar_item_statistics'),
+        Colors.transparent,
+      );
     },
   );
 }

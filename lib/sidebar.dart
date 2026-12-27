@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'formatters.dart';
 
-enum AppDestination { decks, cardBrowser, statistics }
+enum AppDestination { decks, cardBrowser, statistics, downloadDecks }
 
 class RecallDeckLogo extends StatelessWidget {
   const RecallDeckLogo({super.key});
@@ -78,15 +78,13 @@ class RecallDeckSidebar extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.dueTodayCount,
-    this.syncStatus = 'Synced 2 min ago',
-    this.isOffline = false,
+    this.storageStatus = 'Stored locally · Offline ready',
   });
 
   final AppDestination selected;
   final ValueChanged<AppDestination> onSelect;
   final int dueTodayCount;
-  final String syncStatus;
-  final bool isOffline;
+  final String storageStatus;
 
   void _handleTap(BuildContext context, AppDestination destination) {
     Navigator.pop(context);
@@ -191,6 +189,13 @@ class RecallDeckSidebar extends StatelessWidget {
             isSelected: selected == AppDestination.statistics,
             onTap: () => _handleTap(context, AppDestination.statistics),
           ),
+          _SidebarNavItem(
+            itemKey: const Key('sidebar_item_download_decks'),
+            icon: Icons.download_outlined,
+            label: 'Download Decks',
+            isSelected: selected == AppDestination.downloadDecks,
+            onTap: () => _handleTap(context, AppDestination.downloadDecks),
+          ),
           const Spacer(),
           Container(height: 1, color: const Color(0xFFDCD8CC)),
           SafeArea(
@@ -201,15 +206,15 @@ class RecallDeckSidebar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
-                    Icon(
-                      isOffline ? Icons.cloud_off_outlined : Icons.cloud_done,
+                    const Icon(
+                      Icons.smartphone_outlined,
                       size: 24,
-                      color: const Color(0xFF565862),
+                      color: Color(0xFF565862),
                     ),
                     const SizedBox(width: 32),
                     Expanded(
                       child: Text(
-                        isOffline ? 'Offline · saved on device' : syncStatus,
+                        storageStatus,
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w400,

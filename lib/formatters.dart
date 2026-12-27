@@ -110,3 +110,27 @@ String homeDueSubtitle(int dueCount) {
   return '${formatThousands(dueCount)} $cardLabel due '
       '(${formatThousands(minutes)} min)';
 }
+
+String catalogDeckCountLabel(int count) {
+  final deckLabel = count == 1 ? 'deck' : 'decks';
+  return '${formatThousands(count)} $deckLabel available';
+}
+
+List<CatalogDeck> filterCatalogDecks(
+  List<CatalogDeck> decks, {
+  String query = '',
+  String? level,
+}) {
+  final normalizedQuery = query.trim().toLowerCase();
+  return decks.where((deck) {
+    if (level != null && deck.level != level) {
+      return false;
+    }
+    if (normalizedQuery.isEmpty) {
+      return true;
+    }
+    return deck.name.toLowerCase().contains(normalizedQuery) ||
+        deck.description.toLowerCase().contains(normalizedQuery) ||
+        deck.level.toLowerCase().contains(normalizedQuery);
+  }).toList();
+}
