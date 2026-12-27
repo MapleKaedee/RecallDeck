@@ -16,21 +16,42 @@ class Deck {
   });
 }
 
+enum CardState { newCard, learning, review }
+
+enum ReviewRating {
+  again(1),
+  hard(2),
+  good(3),
+  easy(4);
+
+  const ReviewRating(this.value);
+
+  final int value;
+}
+
 class StudyCard {
+  final String? id;
   final String term;
   final String reading;
   final String meaning;
   final String wordClass;
   final String example;
   final String translation;
+  final CardState state;
+  final int intervalDays;
+  final double easeFactor;
 
   const StudyCard({
+    this.id,
     required this.term,
     required this.reading,
     required this.meaning,
     required this.wordClass,
     required this.example,
     required this.translation,
+    this.state = CardState.newCard,
+    this.intervalDays = 0,
+    this.easeFactor = 2.5,
   });
 }
 
@@ -44,6 +65,7 @@ class BrowserCard {
   final String dueLabel;
   final CardDueStatus dueStatus;
   final String deckName;
+  final String wordClass;
   final String example;
   final String translation;
   final int reviewCount;
@@ -56,6 +78,7 @@ class BrowserCard {
     required this.dueLabel,
     required this.dueStatus,
     required this.deckName,
+    this.wordClass = '',
     this.example = '',
     this.translation = '',
     this.reviewCount = 0,
@@ -69,6 +92,7 @@ class BrowserCard {
     String? dueLabel,
     CardDueStatus? dueStatus,
     String? deckName,
+    String? wordClass,
     String? example,
     String? translation,
     int? reviewCount,
@@ -81,6 +105,7 @@ class BrowserCard {
       dueLabel: dueLabel ?? this.dueLabel,
       dueStatus: dueStatus ?? this.dueStatus,
       deckName: deckName ?? this.deckName,
+      wordClass: wordClass ?? this.wordClass,
       example: example ?? this.example,
       translation: translation ?? this.translation,
       reviewCount: reviewCount ?? this.reviewCount,

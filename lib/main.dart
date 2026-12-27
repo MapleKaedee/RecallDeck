@@ -1,7 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'card_browser_page.dart';
 import 'card_editor_page.dart';
+import 'data/app_database.dart';
+import 'data/recall_repository.dart';
+import 'data/srs_scheduler.dart';
 import 'demo_data.dart';
 import 'download_decks_page.dart';
 import 'formatters.dart';
@@ -11,18 +15,30 @@ import 'statistics_page.dart';
 
 export 'card_browser_page.dart';
 export 'card_editor_page.dart';
+export 'data/app_database.dart';
+export 'data/recall_repository.dart';
+export 'data/srs_scheduler.dart';
 export 'delete_dialog.dart';
 export 'download_decks_page.dart';
 export 'formatters.dart';
 export 'sidebar.dart';
 export 'statistics_page.dart';
 
-void main() {
-  runApp(const RecallDeckApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  RecallRepository? repository;
+  if (!kIsWeb) {
+    final db = await AppDatabase.open();
+    repository = RecallRepository(db);
+    await repository.seedIfEmpty();
+  }
+  runApp(RecallDeckApp(repository: repository));
 }
 
 class RecallDeckApp extends StatelessWidget {
-  const RecallDeckApp({super.key});
+  const RecallDeckApp({super.key, this.repository});
+
+  final RecallRepository? repository;
 
   // This widget is the root of your application.
   @override
@@ -34,7 +50,11 @@ class RecallDeckApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Color(0xFF1E50A2)),
         scaffoldBackgroundColor: Color(0xFFF7F5EF),
       ),
-      home: const RecallDeckShell(decks: demoDecks, cards: demoCards),
+      home: RecallDeckShell(
+        decks: demoDecks,
+        cards: demoCards,
+        repository: repository,
+      ),
     );
   }
 }
@@ -47,6 +67,7 @@ class RecallDeckShell extends StatefulWidget {
     this.browserCards = demoBrowserCards,
     this.catalogDecks = demoCatalogDecks,
     this.storageStatus = 'Stored locally · Offline ready',
+    this.repository,
   });
 
   final List<Deck> decks;
@@ -54,6 +75,7 @@ class RecallDeckShell extends StatefulWidget {
   final List<BrowserCard> browserCards;
   final List<CatalogDeck> catalogDecks;
   final String storageStatus;
+  final RecallRepository? repository;
 
   @override
   State<RecallDeckShell> createState() => _RecallDeckShellState();
@@ -62,25 +84,71 @@ class RecallDeckShell extends StatefulWidget {
 class _RecallDeckShellState extends State<RecallDeckShell> {
   AppDestination _destination = AppDestination.decks;
   bool _isCatalogOffline = false;
+  bool _isLoading = false;
   late List<Deck> _decks;
   late List<BrowserCard> _browserCards;
+  DeckStatistics _allDeckStats = demoAllDeckStatistics;
+  Map<String, DeckStatistics> _statsByDeck = demoDeckStatisticsByName;
+  String _todaySummary = 'Studied 24 cards in 4 min today';
 
   @override
   void initState() {
     super.initState();
     _decks = List<Deck>.of(widget.decks);
     _browserCards = List<BrowserCard>.of(widget.browserCards);
+    if (widget.repository != null) {
+      _isLoading = true;
+      _reloadFromRepository();
+    }
   }
 
   @override
   void didUpdateWidget(covariant RecallDeckShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.decks != oldWidget.decks) {
-      _decks = List<Deck>.of(widget.decks);
+    if (widget.repository != oldWidget.repository) {
+      if (widget.repository != null) {
+        _isLoading = true;
+        _reloadFromRepository();
+      } else {
+        _isLoading = false;
+        _decks = List<Deck>.of(widget.decks);
+        _browserCards = List<BrowserCard>.of(widget.browserCards);
+        _allDeckStats = demoAllDeckStatistics;
+        _statsByDeck = demoDeckStatisticsByName;
+        _todaySummary = 'Studied 24 cards in 4 min today';
+      }
+      return;
     }
-    if (widget.browserCards != oldWidget.browserCards) {
-      _browserCards = List<BrowserCard>.of(widget.browserCards);
+    if (widget.repository == null) {
+      if (widget.decks != oldWidget.decks) {
+        _decks = List<Deck>.of(widget.decks);
+      }
+      if (widget.browserCards != oldWidget.browserCards) {
+        _browserCards = List<BrowserCard>.of(widget.browserCards);
+      }
     }
+  }
+
+  Future<void> _reloadFromRepository() async {
+    final repo = widget.repository;
+    if (repo == null) {
+      return;
+    }
+    final snapshot = await repo.loadSnapshot();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _decks = snapshot.decks;
+      _browserCards = snapshot.browserCards;
+      _allDeckStats = snapshot.allDeckStats;
+      _statsByDeck = snapshot.statsByDeck;
+      _todaySummary = studiedTodaySummary(
+        snapshot.reviewedToday,
+        snapshot.studyMinutesToday,
+      );
+      _isLoading = false;
+    });
   }
 
   Future<void> _openNewCardFromHome(BuildContext context) async {
@@ -90,12 +158,63 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     if (!mounted || result is! CardEditorSaved) {
       return;
     }
-    setState(() {
-      _browserCards = [result.card, ..._browserCards];
-    });
+    final repo = widget.repository;
+    if (repo != null) {
+      await repo.createCard(result.card);
+      await _reloadFromRepository();
+    } else {
+      setState(() {
+        _browserCards = [result.card, ..._browserCards];
+      });
+    }
   }
 
-  void _handleDownloadDeck(CatalogDeck catalogDeck) {
+  Future<void> _openDeckFromHome(BuildContext context, Deck deck) async {
+    final repo = widget.repository;
+    if (repo == null) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => StudyPage(deck: deck, cards: widget.cards),
+        ),
+      );
+      return;
+    }
+    final queue = await repo.loadStudyQueue(deck.name);
+    if (!context.mounted) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => StudyPage(
+          deck: deck,
+          cards: queue,
+          onRateCard: (card, rating, durationMs) {
+            final cardId = card.id;
+            if (cardId == null) {
+              return Future<void>.value();
+            }
+            return repo.recordReview(
+              cardId: cardId,
+              rating: rating,
+              durationMs: durationMs,
+            );
+          },
+        ),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    await _reloadFromRepository();
+  }
+
+  Future<void> _handleDownloadDeck(CatalogDeck catalogDeck) async {
+    final repo = widget.repository;
+    if (repo != null) {
+      await repo.importCatalogDeck(catalogDeck);
+      await _reloadFromRepository();
+      return;
+    }
     final alreadyExists = _decks.any(
       (deck) => deck.sourceSlug == catalogDeck.slug,
     );
@@ -120,8 +239,57 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     });
   }
 
+  Future<void> _handleCreateCard(BrowserCard card) async {
+    final repo = widget.repository;
+    if (repo != null) {
+      await repo.createCard(card);
+      await _reloadFromRepository();
+      return;
+    }
+    setState(() {
+      _browserCards = [card, ..._browserCards];
+    });
+  }
+
+  Future<void> _handleUpdateCard(BrowserCard updated) async {
+    final repo = widget.repository;
+    if (repo != null) {
+      await repo.updateCard(updated);
+      await _reloadFromRepository();
+      return;
+    }
+    setState(() {
+      _browserCards = _browserCards
+          .map((card) => card.id == updated.id ? updated : card)
+          .toList();
+    });
+  }
+
+  Future<void> _handleDeleteCards(Set<String> ids) async {
+    final repo = widget.repository;
+    if (repo != null) {
+      await repo.deleteCards(ids);
+      await _reloadFromRepository();
+      return;
+    }
+    setState(() {
+      _browserCards = _browserCards
+          .where((card) => !ids.contains(card.id))
+          .toList();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Scaffold(
+        backgroundColor: Color(0xFFF7F5EF),
+        body: Center(
+          child: CircularProgressIndicator(color: Color(0xFF1E50A2)),
+        ),
+      );
+    }
+
     final downloadedSlugs = _decks
         .map((deck) => deck.sourceSlug)
         .whereType<String>()
@@ -144,6 +312,8 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         decks: _decks,
         cards: widget.cards,
         drawer: sidebar,
+        todaySummary: _todaySummary,
+        onOpenDeck: (deck) => _openDeckFromHome(context, deck),
         onOpenDownloadDecks: () {
           setState(() {
             _destination = AppDestination.downloadDecks;
@@ -156,29 +326,15 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         cards: _browserCards,
         decks: _decks,
         drawer: sidebar,
-        onCreateCard: (card) {
-          setState(() {
-            _browserCards = [card, ..._browserCards];
-          });
-        },
-        onUpdateCard: (updated) {
-          setState(() {
-            _browserCards = _browserCards
-                .map((card) => card.id == updated.id ? updated : card)
-                .toList();
-          });
-        },
-        onDeleteCards: (ids) {
-          setState(() {
-            _browserCards = _browserCards
-                .where((card) => !ids.contains(card.id))
-                .toList();
-          });
-        },
+        onCreateCard: _handleCreateCard,
+        onUpdateCard: _handleUpdateCard,
+        onDeleteCards: _handleDeleteCards,
       ),
       AppDestination.statistics => StatisticsPage(
         key: const ValueKey(AppDestination.statistics),
         decks: _decks,
+        allDeckStats: _allDeckStats,
+        statsByDeck: _statsByDeck,
         drawer: sidebar,
       ),
       AppDestination.downloadDecks => DownloadDecksPage(
@@ -227,6 +383,8 @@ class HomePage extends StatelessWidget {
     this.decks = demoDecks,
     this.cards = demoCards,
     this.drawer,
+    this.todaySummary = 'Studied 24 cards in 4 min today',
+    this.onOpenDeck,
     this.onOpenDownloadDecks,
     this.onAddCard,
   });
@@ -234,6 +392,8 @@ class HomePage extends StatelessWidget {
   final List<Deck> decks;
   final List<StudyCard> cards;
   final Widget? drawer;
+  final String todaySummary;
+  final ValueChanged<Deck>? onOpenDeck;
   final VoidCallback? onOpenDownloadDecks;
   final VoidCallback? onAddCard;
 
@@ -334,8 +494,14 @@ class HomePage extends StatelessWidget {
           Expanded(
             child: ListView.builder(
               itemCount: decks.length,
-              itemBuilder: (context, index) =>
-                  DeckRow(deck: decks[index], cards: cards),
+              itemBuilder: (context, index) {
+                final deck = decks[index];
+                return DeckRow(
+                  deck: deck,
+                  cards: cards,
+                  onTap: onOpenDeck == null ? null : () => onOpenDeck!(deck),
+                );
+              },
             ),
           ),
         ],
@@ -346,13 +512,13 @@ class HomePage extends StatelessWidget {
         foregroundColor: Colors.white,
         child: const Icon(Icons.add),
       ),
-      bottomNavigationBar: const SafeArea(
+      bottomNavigationBar: SafeArea(
         child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: Text(
-            'Studied 24 cards in 4 min today',
+            todaySummary,
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 13,
               color: Color(0xFF565862),
               height: 18 / 13,
@@ -365,22 +531,30 @@ class HomePage extends StatelessWidget {
 }
 
 class DeckRow extends StatelessWidget {
-  const DeckRow({super.key, required this.deck, this.cards = demoCards});
+  const DeckRow({
+    super.key,
+    required this.deck,
+    this.cards = demoCards,
+    this.onTap,
+  });
 
   final Deck deck;
   final List<StudyCard> cards;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => StudyPage(deck: deck, cards: cards),
-          ),
-        );
-      },
+      onTap:
+          onTap ??
+          () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => StudyPage(deck: deck, cards: cards),
+              ),
+            );
+          },
       child: Padding(
         padding: EdgeInsets.only(left: 16, right: 12),
         child: SizedBox(
@@ -445,28 +619,85 @@ class CountCell extends StatelessWidget {
 }
 
 class StudyPage extends StatefulWidget {
-  const StudyPage({super.key, required this.deck, required this.cards});
+  const StudyPage({
+    super.key,
+    required this.deck,
+    required this.cards,
+    this.onRateCard,
+  });
 
   final Deck deck;
   final List<StudyCard> cards;
+  final Future<void> Function(
+    StudyCard card,
+    ReviewRating rating,
+    int durationMs,
+  )?
+  onRateCard;
 
   @override
   State<StudyPage> createState() => _StudyPageState();
 }
 
 class _StudyPageState extends State<StudyPage> {
+  final Stopwatch _stopwatch = Stopwatch();
   bool showAnswer = false;
   int index = 0;
-  void rate() {
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.cards.isNotEmpty) {
+      _stopwatch.start();
+    }
+  }
+
+  @override
+  void dispose() {
+    _stopwatch.stop();
+    super.dispose();
+  }
+
+  Future<void> _rate(ReviewRating rating) async {
+    final elapsedMs = _stopwatch.elapsedMilliseconds;
+    final card = widget.cards[index];
+    final callback = widget.onRateCard;
+    if (callback != null && card.id != null) {
+      await callback(card, rating, elapsedMs);
+    }
+    if (!mounted) {
+      return;
+    }
+    _stopwatch
+      ..reset()
+      ..start();
     setState(() {
       index++;
       showAnswer = false;
     });
   }
 
+  String _intervalLabel(StudyCard card, ReviewRating rating) {
+    if (widget.onRateCard == null) {
+      return switch (rating) {
+        ReviewRating.again => '< 10 min',
+        ReviewRating.hard => '4 d',
+        ReviewRating.good => '9 d',
+        ReviewRating.easy => '16 d',
+      };
+    }
+    return SrsScheduler.schedule(
+      currentState: card.state,
+      intervalDays: card.intervalDays,
+      easeFactor: card.easeFactor,
+      rating: rating,
+      now: DateTime.now(),
+    ).intervalLabel;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (index == widget.cards.length) {
+    if (index >= widget.cards.length) {
       return FinishedView(deck: widget.deck);
     }
     final card = widget.cards[index];
@@ -568,36 +799,36 @@ class _StudyPageState extends State<StudyPage> {
                     Expanded(
                       child: RatingButton(
                         label: 'Again',
-                        interval: '< 10 min',
+                        interval: _intervalLabel(card, ReviewRating.again),
                         color: Color(0xFFBE3119),
-                        onPressed: rate,
+                        onPressed: () => _rate(ReviewRating.again),
                       ),
                     ),
                     SizedBox(width: 2),
                     Expanded(
                       child: RatingButton(
                         label: 'Hard',
-                        interval: '4 d',
+                        interval: _intervalLabel(card, ReviewRating.hard),
                         color: Color(0xFF4A4F5C),
-                        onPressed: rate,
+                        onPressed: () => _rate(ReviewRating.hard),
                       ),
                     ),
                     SizedBox(width: 2),
                     Expanded(
                       child: RatingButton(
                         label: 'Good',
-                        interval: '9 d',
+                        interval: _intervalLabel(card, ReviewRating.good),
                         color: Color(0xFF00763F),
-                        onPressed: rate,
+                        onPressed: () => _rate(ReviewRating.good),
                       ),
                     ),
                     SizedBox(width: 2),
                     Expanded(
                       child: RatingButton(
                         label: 'Easy',
-                        interval: '16 d',
+                        interval: _intervalLabel(card, ReviewRating.easy),
                         color: Color(0xFF1E50A2),
-                        onPressed: rate,
+                        onPressed: () => _rate(ReviewRating.easy),
                       ),
                     ),
                   ],

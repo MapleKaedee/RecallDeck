@@ -134,3 +134,19 @@ List<CatalogDeck> filterCatalogDecks(
         deck.level.toLowerCase().contains(normalizedQuery);
   }).toList();
 }
+
+String studiedTodaySummary(int reviewedCount, int studyMinutes) {
+  if (reviewedCount <= 0) {
+    return 'No cards studied today yet';
+  }
+  final cardLabel = reviewedCount == 1 ? 'card' : 'cards';
+  return 'Studied ${formatThousands(reviewedCount)} $cardLabel '
+      'in ${formatThousands(studyMinutes)} min today';
+}
+
+String formatIntervalDays(int days) {
+  if (days >= 60) {
+    return '${(days / 30).round()} mo';
+  }
+  return '$days d';
+}
