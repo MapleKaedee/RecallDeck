@@ -1,0 +1,77 @@
+import 'models.dart';
+
+String formatThousands(int n) {
+  final s = '$n';
+  var result = '';
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) {
+      result += ',';
+    }
+    result += s[i];
+  }
+  return result;
+}
+
+String deckSummary(int deckCount, int cardCount) {
+  final deckLabel = deckCount == 1 ? 'deck' : 'decks';
+  final cardLabel = cardCount == 1 ? 'card' : 'cards';
+  return '$deckCount $deckLabel · ${formatThousands(cardCount)} $cardLabel';
+}
+
+int totalCardsCount(List<Deck> decks) {
+  var total = 0;
+  for (final deck in decks) {
+    total += deck.cardCount;
+  }
+  return total;
+}
+
+int totalDueToday(List<Deck> decks) {
+  var total = 0;
+  for (final deck in decks) {
+    total += deck.newCount + deck.learnCount + deck.dueCount;
+  }
+  return total;
+}
+
+String dueTodaySummary(int count) {
+  final cardLabel = count == 1 ? 'card' : 'cards';
+  return '${formatThousands(count)} $cardLabel due today';
+}
+
+String cardCountLabel(int count) {
+  final cardLabel = count == 1 ? 'card' : 'cards';
+  return '${formatThousands(count)} $cardLabel';
+}
+
+List<BrowserCard> filterBrowserCards(
+  List<BrowserCard> cards, {
+  String query = '',
+  String? deckName,
+}) {
+  final normalizedQuery = query.trim().toLowerCase();
+  return cards.where((card) {
+    if (deckName != null && card.deckName != deckName) {
+      return false;
+    }
+    if (normalizedQuery.isEmpty) {
+      return true;
+    }
+    return card.term.toLowerCase().contains(normalizedQuery) ||
+        card.reading.toLowerCase().contains(normalizedQuery) ||
+        card.meaning.toLowerCase().contains(normalizedQuery);
+  }).toList();
+}
+
+String cardInfoSummary(BrowserCard card) {
+  final status = switch (card.dueStatus) {
+    CardDueStatus.dueToday => 'Due today',
+    CardDueStatus.learn => 'Learning',
+    CardDueStatus.newCard => 'New card',
+    CardDueStatus.scheduled => 'Due in ${card.dueLabel}',
+  };
+  final reviews = card.reviewCount == 1
+      ? 'reviewed 1 time'
+      : 'reviewed ${formatThousands(card.reviewCount)} times';
+  return '$status · $reviews';
+}

@@ -1,28 +1,20 @@
 import 'package:flutter/material.dart';
 
-import 'models.dart';
+import 'card_browser_page.dart';
+import 'card_editor_page.dart';
 import 'demo_data.dart';
+import 'formatters.dart';
+import 'models.dart';
+import 'sidebar.dart';
+
+export 'card_browser_page.dart';
+export 'card_editor_page.dart';
+export 'delete_dialog.dart';
+export 'formatters.dart';
+export 'sidebar.dart';
 
 void main() {
   runApp(const RecallDeckApp());
-}
-
-String formatThousands(int n) {
-  final s = '$n';
-  var result = '';
-  for (var i = 0; i < s.length; i++) {
-    if (i > 0 && (s.length - i) % 3 == 0) {
-      result += ',';
-    }
-    result += s[i];
-  }
-  return result;
-}
-
-String deckSummary(int deckCount, int cardCount) {
-  final deckLabel = deckCount == 1 ? 'deck' : 'decks';
-  final cardLabel = cardCount == 1 ? 'card' : 'cards';
-  return '$deckCount $deckLabel · ${formatThousands(cardCount)} $cardLabel';
 }
 
 class RecallDeckApp extends StatelessWidget {
@@ -38,13 +30,151 @@ class RecallDeckApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Color(0xFF1E50A2)),
         scaffoldBackgroundColor: Color(0xFFF7F5EF),
       ),
-      home: const HomePage(),
+      home: const RecallDeckShell(decks: demoDecks, cards: demoCards),
+    );
+  }
+}
+
+class RecallDeckShell extends StatefulWidget {
+  const RecallDeckShell({
+    super.key,
+    this.decks = demoDecks,
+    this.cards = demoCards,
+    this.browserCards = demoBrowserCards,
+    this.syncStatus = 'Synced 2 min ago',
+  });
+
+  final List<Deck> decks;
+  final List<StudyCard> cards;
+  final List<BrowserCard> browserCards;
+  final String syncStatus;
+
+  @override
+  State<RecallDeckShell> createState() => _RecallDeckShellState();
+}
+
+class _RecallDeckShellState extends State<RecallDeckShell> {
+  AppDestination _destination = AppDestination.decks;
+  late List<BrowserCard> _browserCards;
+
+  @override
+  void initState() {
+    super.initState();
+    _browserCards = List<BrowserCard>.of(widget.browserCards);
+  }
+
+  @override
+  void didUpdateWidget(covariant RecallDeckShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.browserCards != oldWidget.browserCards) {
+      _browserCards = List<BrowserCard>.of(widget.browserCards);
+    }
+  }
+
+  Future<void> _openNewCardFromHome(BuildContext context) async {
+    final result = await Navigator.of(context).push<CardEditorResult>(
+      MaterialPageRoute(
+        builder: (context) => CardEditorPage(decks: widget.decks),
+      ),
+    );
+    if (!mounted || result is! CardEditorSaved) {
+      return;
+    }
+    setState(() {
+      _browserCards = [result.card, ..._browserCards];
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sidebar = RecallDeckSidebar(
+      selected: _destination,
+      dueTodayCount: totalDueToday(widget.decks),
+      syncStatus: widget.syncStatus,
+      onSelect: (destination) {
+        setState(() {
+          _destination = destination;
+        });
+      },
+    );
+
+    final Widget page = switch (_destination) {
+      AppDestination.decks => HomePage(
+        key: const ValueKey(AppDestination.decks),
+        decks: widget.decks,
+        cards: widget.cards,
+        drawer: sidebar,
+        onAddCard: () => _openNewCardFromHome(context),
+      ),
+      AppDestination.cardBrowser => CardBrowserPage(
+        key: const ValueKey(AppDestination.cardBrowser),
+        cards: _browserCards,
+        decks: widget.decks,
+        drawer: sidebar,
+        onCreateCard: (card) {
+          setState(() {
+            _browserCards = [card, ..._browserCards];
+          });
+        },
+        onUpdateCard: (updated) {
+          setState(() {
+            _browserCards = _browserCards
+                .map((card) => card.id == updated.id ? updated : card)
+                .toList();
+          });
+        },
+        onDeleteCards: (ids) {
+          setState(() {
+            _browserCards = _browserCards
+                .where((card) => !ids.contains(card.id))
+                .toList();
+          });
+        },
+      ),
+      AppDestination.statistics => StatisticsPlaceholderPage(
+        key: const ValueKey(AppDestination.statistics),
+        drawer: sidebar,
+      ),
+    };
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 160),
+      child: page,
+    );
+  }
+}
+
+class _DrawerMenuButton extends StatelessWidget {
+  const _DrawerMenuButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.menu),
+      tooltip: 'Open navigation menu',
+      onPressed: () {
+        final scaffold = Scaffold.of(context);
+        if (scaffold.hasDrawer) {
+          scaffold.openDrawer();
+        }
+      },
     );
   }
 }
 
 class HomePage extends StatelessWidget {
-  const HomePage({super.key});
+  const HomePage({
+    super.key,
+    this.decks = demoDecks,
+    this.cards = demoCards,
+    this.drawer,
+    this.onAddCard,
+  });
+
+  final List<Deck> decks;
+  final List<StudyCard> cards;
+  final Widget? drawer;
+  final VoidCallback? onAddCard;
 
   @override
   Widget build(BuildContext context) {
@@ -53,19 +183,13 @@ class HomePage extends StatelessWidget {
       color: Color(0xFF565862),
       fontWeight: FontWeight.w500,
     );
-    var totalCards = 0;
-    for (final deck in demoDecks) {
-      totalCards += deck.cardCount;
-    }
+    final totalCards = totalCardsCount(decks);
     return Scaffold(
+      drawer: drawer,
+      drawerScrimColor: const Color(0x66000000),
       appBar: AppBar(
         title: const Text('RecallDeck'),
-        leading: IconButton(
-          icon: const Icon(Icons.menu),
-          onPressed: () {
-            // Handle menu button press
-          },
-        ),
+        leading: const _DrawerMenuButton(),
         actions: [IconButton(icon: const Icon(Icons.sync), onPressed: () {})],
         backgroundColor: Color(0xFF1E50A2),
         foregroundColor: Colors.white,
@@ -80,7 +204,7 @@ class HomePage extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      deckSummary(demoDecks.length, totalCards),
+                      deckSummary(decks.length, totalCards),
                       style: const TextStyle(
                         fontSize: 12,
                         color: Color(0xFF565862),
@@ -117,14 +241,15 @@ class HomePage extends StatelessWidget {
           ),
           Expanded(
             child: ListView.builder(
-              itemCount: demoDecks.length,
-              itemBuilder: (context, index) => DeckRow(deck: demoDecks[index]),
+              itemCount: decks.length,
+              itemBuilder: (context, index) =>
+                  DeckRow(deck: decks[index], cards: cards),
             ),
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () {},
+        onPressed: onAddCard ?? () {},
         backgroundColor: Color(0xFF1E50A2),
         foregroundColor: Colors.white,
         child: const Icon(Icons.add),
@@ -147,10 +272,91 @@ class HomePage extends StatelessWidget {
   }
 }
 
+class StatisticsPlaceholderPage extends StatelessWidget {
+  const StatisticsPlaceholderPage({super.key, this.drawer});
+
+  final Widget? drawer;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      drawer: drawer,
+      drawerScrimColor: const Color(0x66000000),
+      appBar: AppBar(
+        leading: const _DrawerMenuButton(),
+        titleSpacing: 8,
+        title: const _AllDecksTitle(subtitle: 'Statistics'),
+        backgroundColor: const Color(0xFF1E50A2),
+        foregroundColor: Colors.white,
+      ),
+      body: const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Statistics',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1B1C22),
+              ),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Coming soon',
+              style: TextStyle(fontSize: 13, color: Color(0xFF565862)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AllDecksTitle extends StatelessWidget {
+  const _AllDecksTitle({required this.subtitle});
+
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'All decks',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w500,
+                height: 22 / 18,
+              ),
+            ),
+            Icon(Icons.arrow_drop_down, size: 24),
+          ],
+        ),
+        Text(
+          subtitle,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w400,
+            height: 17 / 13,
+            color: Colors.white.withValues(alpha: 0.85),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class DeckRow extends StatelessWidget {
-  const DeckRow({super.key, required this.deck});
+  const DeckRow({super.key, required this.deck, this.cards = demoCards});
 
   final Deck deck;
+  final List<StudyCard> cards;
 
   @override
   Widget build(BuildContext context) {
@@ -159,7 +365,7 @@ class DeckRow extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => StudyPage(deck: deck, cards: demoCards),
+            builder: (context) => StudyPage(deck: deck, cards: cards),
           ),
         );
       },
