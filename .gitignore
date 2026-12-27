@@ -1,11 +1,5 @@
-# Nix and local environment
-/.direnv/
-/.data/
-/result
-/result-*
-/.pre-commit-config.yaml
+# Local environment
 /.env.local
-/.envrc.local
 
 # Flutter and Dart
 .dart_tool/
@@ -27,6 +21,7 @@ coverage/
 *.pyc
 *.swp
 .DS_Store
+Thumbs.db
 .atom/
 .buildlog/
 .history/

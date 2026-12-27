@@ -18,9 +18,8 @@ RecallDeck is an Android application for learning Japanese vocabulary through **
 - **Supabase:** Cloud backend and database.
 - **REST API:** Communication between the application and Supabase.
 - **SQLite:** Local data storage for offline use.
-- **Nix Flakes:** Declarative environment for Flutter, selected development tools, SDK and JDK.
-- **Android Studio:** Manages emulator separately from Nix.
+- **Android Studio:** Provides Android SDK, JDK, and emulator.
 
 ## Current Status
 
-The repository contains an initial Flutter scaffold and Nix development setup. RecallDeck's application features are planned but not yet implemented.
+The repository contains an initial Flutter scaffold. RecallDeck's application features are planned and in progress.
