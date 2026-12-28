@@ -241,3 +241,86 @@ class CatalogDeck {
     );
   }
 }
+
+enum SubmissionStatus { pending, published, rejected, archived }
+
+SubmissionStatus submissionStatusFromString(String raw) {
+  return switch (raw.trim().toLowerCase()) {
+    'published' => SubmissionStatus.published,
+    'rejected' => SubmissionStatus.rejected,
+    'archived' => SubmissionStatus.archived,
+    _ => SubmissionStatus.pending,
+  };
+}
+
+extension SubmissionStatusLabels on SubmissionStatus {
+  String get apiValue => name;
+
+  String get displayLabel {
+    return switch (this) {
+      SubmissionStatus.pending => 'Pending',
+      SubmissionStatus.published => 'Published',
+      SubmissionStatus.rejected => 'Rejected',
+      SubmissionStatus.archived => 'Archived',
+    };
+  }
+}
+
+class DeckSubmission {
+  const DeckSubmission({
+    required this.slug,
+    required this.name,
+    required this.description,
+    required this.level,
+    required this.cardCount,
+    required this.authorName,
+    this.authorId,
+    this.isOfficial = false,
+    required this.status,
+    this.rejectionReason = '',
+    this.version = 1,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String slug;
+  final String name;
+  final String description;
+  final String level;
+  final int cardCount;
+  final String authorName;
+  final String? authorId;
+  final bool isOfficial;
+  final SubmissionStatus status;
+  final String rejectionReason;
+  final int version;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  factory DeckSubmission.fromJson(Map<String, dynamic> json) {
+    final now = DateTime.now().toUtc();
+    final createdRaw = json['created_at'];
+    final updatedRaw = json['updated_at'];
+    final createdAt = createdRaw is String
+        ? (DateTime.tryParse(createdRaw)?.toUtc() ?? now)
+        : now;
+    final updatedAt = updatedRaw is String
+        ? (DateTime.tryParse(updatedRaw)?.toUtc() ?? createdAt)
+        : createdAt;
+    return DeckSubmission(
+      slug: json['slug'] as String,
+      name: json['name'] as String,
+      description: (json['description'] as String?) ?? '',
+      level: json['level'] as String,
+      cardCount: (json['card_count'] as num?)?.toInt() ?? 0,
+      authorName: (json['author_name'] as String?) ?? 'Community',
+      authorId: json['author_id'] as String?,
+      isOfficial: (json['is_official'] as bool?) ?? false,
+      status: submissionStatusFromString((json['status'] as String?) ?? ''),
+      rejectionReason: (json['rejection_reason'] as String?) ?? '',
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    );
+  }
+}

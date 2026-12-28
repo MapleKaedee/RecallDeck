@@ -21,6 +21,8 @@ class DownloadDecksPage extends StatefulWidget {
     this.onToggleOffline,
     this.onRetry,
     this.onRefresh,
+    this.onOpenAccount,
+    this.isSignedIn = false,
     this.onDownloadDeck,
     this.drawer,
   });
@@ -35,6 +37,8 @@ class DownloadDecksPage extends StatefulWidget {
   final VoidCallback? onToggleOffline;
   final VoidCallback? onRetry;
   final Future<void> Function()? onRefresh;
+  final VoidCallback? onOpenAccount;
+  final bool isSignedIn;
   final ValueChanged<CatalogDeck>? onDownloadDeck;
   final Widget? drawer;
 
@@ -230,6 +234,15 @@ class _DownloadDecksPageState extends State<DownloadDecksPage> {
               ),
               tooltip: isOffline ? 'Go online' : 'Simulate offline',
               onPressed: _handleToggleOffline,
+            ),
+          if (widget.onOpenAccount != null)
+            IconButton(
+              key: const Key('download_account_button'),
+              icon: Icon(
+                widget.isSignedIn ? Icons.person : Icons.person_outline,
+              ),
+              tooltip: widget.isSignedIn ? 'Account' : 'Sign in',
+              onPressed: widget.onOpenAccount,
             ),
         ],
         backgroundColor: const Color(0xFF1E50A2),
@@ -483,15 +496,56 @@ class _CatalogDeckRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  cardCountLabel(deck.cardCount),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    height: 16 / 12,
-                    color: Color(0xFF6C6E78),
+                if (deck.isOfficial)
+                  Text(
+                    cardCountLabel(deck.cardCount),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      height: 16 / 12,
+                      color: Color(0xFF6C6E78),
+                    ),
+                  )
+                else
+                  Row(
+                    children: [
+                      Container(
+                        key: Key('catalog_community_${deck.slug}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF5E6C8),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Community',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                            height: 12 / 10,
+                            color: Color(0xFF8A5300),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${cardCountLabel(deck.cardCount)} · '
+                          '${deck.authorName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            height: 16 / 11,
+                            color: Color(0xFF6C6E78),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
               ],
             ),
           ),

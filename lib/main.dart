@@ -1,46 +1,58 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'account_page.dart';
 import 'card_browser_page.dart';
 import 'card_editor_page.dart';
 import 'config/supabase_config.dart';
 import 'data/app_database.dart';
+import 'data/auth_session_store.dart';
 import 'data/catalog_api_client.dart';
 import 'data/deck_file_service.dart';
 import 'data/deck_package.dart';
 import 'data/recall_repository.dart';
 import 'data/srs_scheduler.dart';
+import 'data/supabase_auth_client.dart';
 import 'demo_data.dart';
 import 'download_decks_page.dart';
 import 'formatters.dart';
 import 'import_deck_dialog.dart';
 import 'models.dart';
+import 'publish_deck_page.dart';
 import 'sidebar.dart';
 import 'statistics_page.dart';
 
+export 'account_page.dart';
 export 'card_browser_page.dart';
 export 'card_editor_page.dart';
 export 'config/supabase_config.dart';
 export 'data/app_database.dart';
+export 'data/auth_session_store.dart';
 export 'data/catalog_api_client.dart';
 export 'data/deck_file_service.dart';
 export 'data/deck_package.dart';
 export 'data/recall_repository.dart';
 export 'data/srs_scheduler.dart';
+export 'data/supabase_auth_client.dart';
 export 'delete_dialog.dart';
 export 'download_decks_page.dart';
 export 'formatters.dart';
 export 'import_deck_dialog.dart';
+export 'moderation_queue_page.dart';
+export 'my_submissions_page.dart';
+export 'publish_deck_page.dart';
 export 'sidebar.dart';
 export 'statistics_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   RecallRepository? repository;
+  AuthSessionStore sessionStore = MemoryAuthSessionStore();
   if (!kIsWeb) {
     final db = await AppDatabase.open();
     repository = RecallRepository(db);
     await repository.seedIfEmpty();
+    sessionStore = SqliteAuthSessionStore(db);
   }
   final supabaseConfig = SupabaseConfig.fromEnvironment();
   final catalogApiClient = supabaseConfig == null
@@ -49,10 +61,18 @@ Future<void> main() async {
           baseUrl: supabaseConfig.url,
           publishableKey: supabaseConfig.publishableKey,
         );
+  final authClient = supabaseConfig == null
+      ? null
+      : SupabaseAuthClient(
+          baseUrl: supabaseConfig.url,
+          publishableKey: supabaseConfig.publishableKey,
+          sessionStore: sessionStore,
+        );
   runApp(
     RecallDeckApp(
       repository: repository,
       catalogApiClient: catalogApiClient,
+      authClient: authClient,
       deckFileService: const PlatformDeckFileService(),
     ),
   );
@@ -63,11 +83,13 @@ class RecallDeckApp extends StatelessWidget {
     super.key,
     this.repository,
     this.catalogApiClient,
+    this.authClient,
     this.deckFileService,
   });
 
   final RecallRepository? repository;
   final CatalogApiClient? catalogApiClient;
+  final SupabaseAuthClient? authClient;
   final DeckFileService? deckFileService;
 
   // This widget is the root of your application.
@@ -85,6 +107,7 @@ class RecallDeckApp extends StatelessWidget {
         cards: demoCards,
         repository: repository,
         catalogApiClient: catalogApiClient,
+        authClient: authClient,
         deckFileService: deckFileService,
       ),
     );
@@ -101,6 +124,7 @@ class RecallDeckShell extends StatefulWidget {
     this.storageStatus = 'Stored locally · Offline ready',
     this.repository,
     this.catalogApiClient,
+    this.authClient,
     this.deckFileService,
   });
 
@@ -111,6 +135,7 @@ class RecallDeckShell extends StatefulWidget {
   final String storageStatus;
   final RecallRepository? repository;
   final CatalogApiClient? catalogApiClient;
+  final SupabaseAuthClient? authClient;
   final DeckFileService? deckFileService;
 
   @override
@@ -136,6 +161,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
   bool _isCatalogLoading = false;
   String? _catalogErrorMessage;
   Set<String> _downloadingSlugs = <String>{};
+  AuthSession? _authSession;
   late List<Deck> _decks;
   late List<BrowserCard> _browserCards;
   DeckStatistics _allDeckStats = demoAllDeckStatistics;
@@ -151,11 +177,30 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       _isLoading = true;
       _reloadFromRepository();
     }
+    _restoreAuthSession();
+  }
+
+  Future<void> _restoreAuthSession() async {
+    final authClient = widget.authClient;
+    if (authClient == null) {
+      return;
+    }
+    final stored = await authClient.loadStoredSession();
+    if (!mounted || widget.authClient != authClient) {
+      return;
+    }
+    setState(() {
+      _authSession = stored;
+    });
   }
 
   @override
   void didUpdateWidget(covariant RecallDeckShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.authClient != oldWidget.authClient) {
+      _authSession = null;
+      _restoreAuthSession();
+    }
     if (widget.catalogApiClient != oldWidget.catalogApiClient) {
       _catalogDecks = const [];
       _hasLoadedCatalog = false;
@@ -631,6 +676,88 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     );
   }
 
+  Future<DeckPackage> _exportDeckPackageForUi(String deckName) async {
+    final repo = widget.repository;
+    if (repo != null) {
+      return repo.exportDeckPackage(deckName);
+    }
+    final cards = _browserCards
+        .where((card) => card.deckName == deckName)
+        .map(
+          (card) => DeckPackageCard(
+            term: card.term,
+            reading: card.reading,
+            meaning: card.meaning,
+            wordClass: card.wordClass,
+            example: card.example,
+            translation: card.translation,
+          ),
+        )
+        .toList();
+    return DeckPackage(
+      exportedAt: DateTime.now().toUtc(),
+      deckName: deckName,
+      cards: cards,
+    );
+  }
+
+  Future<void> _openAccountPage(
+    BuildContext context, {
+    String? initialPublishDeckName,
+  }) async {
+    final authClient = widget.authClient;
+    final catalogApiClient = widget.catalogApiClient;
+    if (authClient == null || catalogApiClient == null) {
+      return;
+    }
+
+    final currentSession = _authSession;
+    if (initialPublishDeckName != null && currentSession != null) {
+      final submitted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (context) => PublishDeckPage(
+            authClient: authClient,
+            catalogApiClient: catalogApiClient,
+            session: currentSession,
+            onSessionUpdated: (next) {
+              if (mounted) {
+                setState(() => _authSession = next);
+              }
+            },
+            decks: _decks,
+            onExportDeckPackage: _exportDeckPackageForUi,
+            initialDeckName: initialPublishDeckName,
+          ),
+        ),
+      );
+      if (mounted && submitted == true) {
+        ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+          const SnackBar(content: Text('Deck submitted for admin review.')),
+        );
+      }
+      return;
+    }
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => AccountPage(
+          authClient: authClient,
+          catalogApiClient: catalogApiClient,
+          initialSession: _authSession,
+          onSessionChanged: (next) {
+            if (mounted) {
+              setState(() => _authSession = next);
+            }
+          },
+          decks: _decks,
+          onExportDeckPackage: _exportDeckPackageForUi,
+          onCatalogChanged: () => _loadCatalog(force: true),
+          initialPublishDeckName: initialPublishDeckName,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -678,6 +805,11 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         onAddCard: () => _openNewCardFromHome(context),
         onImportDeck: () => _handleImportDeck(context),
         onExportDeck: (deck) => _handleExportDeck(context, deck),
+        onPublishDeck:
+            (widget.authClient != null && widget.catalogApiClient != null)
+            ? (deck) =>
+                  _openAccountPage(context, initialPublishDeckName: deck.name)
+            : null,
       ),
       AppDestination.cardBrowser => CardBrowserPage(
         key: const ValueKey(AppDestination.cardBrowser),
@@ -708,6 +840,10 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
                 downloadingSlugs: _downloadingSlugs,
                 onRetry: () => _loadCatalog(force: true),
                 onRefresh: () => _loadCatalog(force: true),
+                onOpenAccount: widget.authClient != null
+                    ? () => _openAccountPage(context)
+                    : null,
+                isSignedIn: _authSession != null,
                 onDownloadDeck: _handleDownloadDeck,
                 drawer: sidebar,
               )
@@ -763,6 +899,7 @@ class HomePage extends StatelessWidget {
     this.onAddCard,
     this.onImportDeck,
     this.onExportDeck,
+    this.onPublishDeck,
   });
 
   final List<Deck> decks;
@@ -774,6 +911,7 @@ class HomePage extends StatelessWidget {
   final VoidCallback? onAddCard;
   final VoidCallback? onImportDeck;
   final ValueChanged<Deck>? onExportDeck;
+  final ValueChanged<Deck>? onPublishDeck;
 
   void _showDeckExportPicker(BuildContext context) {
     showModalBottomSheet<void>(
@@ -926,6 +1064,22 @@ class HomePage extends StatelessWidget {
                 onExportDeck?.call(deck);
               },
             ),
+            if (onPublishDeck != null)
+              ListTile(
+                key: const Key('deck_action_publish'),
+                leading: const Icon(
+                  Icons.upload_outlined,
+                  color: Color(0xFF1E50A2),
+                ),
+                title: const Text(
+                  'Publish to catalog',
+                  style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  onPublishDeck!(deck);
+                },
+              ),
             const SizedBox(height: 8),
           ],
         ),
