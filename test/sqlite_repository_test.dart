@@ -259,4 +259,107 @@ void main() {
     expect(find.text('空'), findsOneWidget);
     expect(find.text('経験'), findsOneWidget);
   });
+
+  test('fresh unseeded repository loads empty snapshot', () async {
+    final snapshot = await repo.loadSnapshot();
+    expect(snapshot.decks, isEmpty);
+    expect(snapshot.browserCards, isEmpty);
+    expect(snapshot.reviewedToday, 0);
+    expect(snapshot.studyMinutesToday, 0);
+    expect(snapshot.allDeckStats.totalCards, 0);
+    expect(snapshot.allDeckStats.progressRows, isEmpty);
+  });
+
+  testWidgets(
+    'RecallDeckApp shows empty state on fresh DB, Statistics works, and Download Decks populates it',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(RecallDeckApp(repository: repo));
+      await pumpUntil(
+        tester,
+        () => find.text('0 decks · 0 cards').evaluate().isNotEmpty,
+      );
+
+      expect(find.text('All caught up'), findsOneWidget);
+      expect(find.text('No cards studied today yet'), findsOneWidget);
+      expect(find.byKey(const Key('home_empty_decks_state')), findsOneWidget);
+      expect(find.text('No decks yet'), findsOneWidget);
+      expect(
+        find.byKey(const Key('home_empty_download_button')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('home_empty_import_button')), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sidebar_item_statistics')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 cards'), findsOneWidget);
+      expect(find.text('0% learned'), findsOneWidget);
+      expect(find.text('No decks yet'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sidebar_item_decks')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('home_empty_download_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('catalog_download_jlpt-n5-vocab')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('catalog_saved_jlpt-n5-vocab')),
+        findsNothing,
+      );
+
+      await tester.tap(find.byKey(const Key('catalog_download_jlpt-n5-vocab')));
+      await pumpUntil(
+        tester,
+        () => find
+            .byKey(const Key('catalog_saved_jlpt-n5-vocab'))
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sidebar_item_decks')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('home_empty_decks_state')), findsNothing);
+      expect(find.text('JLPT N5 Vocabulary'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'RecallDeckApp FAB on empty DB creates card in Default deck',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(RecallDeckApp(repository: repo));
+      await pumpUntil(
+        tester,
+        () => find.byKey(const Key('home_empty_decks_state')).evaluate().isNotEmpty,
+      );
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('card_field_term')), '水');
+      await tester.enterText(find.byKey(const Key('card_field_reading')), 'みず');
+      await tester.enterText(
+        find.byKey(const Key('card_field_meaning')),
+        'water',
+      );
+      await tester.tap(find.byKey(const Key('card_editor_save')));
+      await pumpUntil(
+        tester,
+        () => find.text('1 deck · 1 card').evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('home_empty_decks_state')), findsNothing);
+      expect(find.text('Default'), findsOneWidget);
+    },
+  );
 }

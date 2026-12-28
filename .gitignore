@@ -1,6 +1,7 @@
 # Local environment
 /.env.local
 /.env.json
+/RELEASE.md
 
 # Flutter and Dart
 .dart_tool/

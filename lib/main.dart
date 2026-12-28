@@ -61,7 +61,6 @@ Future<void> main() async {
   if (!kIsWeb) {
     final db = await AppDatabase.open();
     repository = RecallRepository(db);
-    await repository.seedIfEmpty();
     sessionStore = SqliteAuthSessionStore(db);
   }
   final supabaseConfig = SupabaseConfig.fromEnvironment();
@@ -90,6 +89,9 @@ Future<void> main() async {
       : null;
   runApp(
     RecallDeckApp(
+      decks: const [],
+      cards: const [],
+      browserCards: const [],
       repository: repository,
       catalogApiClient: catalogApiClient,
       authClient: authClient,
@@ -103,6 +105,9 @@ Future<void> main() async {
 class RecallDeckApp extends StatelessWidget {
   const RecallDeckApp({
     super.key,
+    this.decks = demoDecks,
+    this.cards = demoCards,
+    this.browserCards = demoBrowserCards,
     this.repository,
     this.catalogApiClient,
     this.authClient,
@@ -111,6 +116,9 @@ class RecallDeckApp extends StatelessWidget {
     this.appUpdater,
   });
 
+  final List<Deck> decks;
+  final List<StudyCard> cards;
+  final List<BrowserCard> browserCards;
   final RecallRepository? repository;
   final CatalogApiClient? catalogApiClient;
   final SupabaseAuthClient? authClient;
@@ -129,8 +137,9 @@ class RecallDeckApp extends StatelessWidget {
         scaffoldBackgroundColor: Color(0xFFF7F5EF),
       ),
       home: RecallDeckShell(
-        decks: demoDecks,
-        cards: demoCards,
+        decks: decks,
+        cards: cards,
+        browserCards: browserCards,
         repository: repository,
         catalogApiClient: catalogApiClient,
         authClient: authClient,
@@ -208,6 +217,45 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
   bool _isCheckingUpdate = false;
   String _todaySummary = 'Studied 24 cards in 4 min today';
 
+  DeckStatistics _emptyDeckStatistics() {
+    return DeckStatistics(
+      reviewedToday: 0,
+      studyMinutes: 0,
+      recallRatePercent: 0,
+      newCount: 0,
+      learningCount: 0,
+      youngCount: 0,
+      matureCount: 0,
+      activityByRange: {
+        ReviewActivityRange.days30: ReviewActivitySeries(
+          bars: List<int>.filled(30, 0),
+          dayCount: 30,
+          yMax: 10,
+          startLabel: '',
+          midLabel: '',
+          endLabel: 'Today',
+        ),
+        ReviewActivityRange.months3: ReviewActivitySeries(
+          bars: List<int>.filled(13, 0),
+          dayCount: 90,
+          yMax: 10,
+          startLabel: '',
+          midLabel: '',
+          endLabel: 'Today',
+        ),
+        ReviewActivityRange.year1: ReviewActivitySeries(
+          bars: List<int>.filled(12, 0),
+          dayCount: 365,
+          yMax: 10,
+          startLabel: '',
+          midLabel: '',
+          endLabel: 'Today',
+        ),
+      },
+      progressRows: const [],
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -218,6 +266,10 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     if (widget.repository != null) {
       _isLoading = true;
       _reloadFromRepository();
+    } else if (widget.decks.isEmpty && widget.browserCards.isEmpty) {
+      _allDeckStats = _emptyDeckStatistics();
+      _statsByDeck = const {};
+      _todaySummary = studiedTodaySummary(0, 0);
     }
     _restoreAuthSession();
     if (widget.appUpdater != null) {
@@ -483,9 +535,15 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         _decks = List<Deck>.of(widget.decks);
         _decksNotifier.value = _decks;
         _browserCards = List<BrowserCard>.of(widget.browserCards);
-        _allDeckStats = demoAllDeckStatistics;
-        _statsByDeck = demoDeckStatisticsByName;
-        _todaySummary = 'Studied 24 cards in 4 min today';
+        if (widget.decks.isEmpty && widget.browserCards.isEmpty) {
+          _allDeckStats = _emptyDeckStatistics();
+          _statsByDeck = const {};
+          _todaySummary = studiedTodaySummary(0, 0);
+        } else {
+          _allDeckStats = demoAllDeckStatistics;
+          _statsByDeck = demoDeckStatisticsByName;
+          _todaySummary = 'Studied 24 cards in 4 min today';
+        }
       }
       return;
     }
@@ -496,6 +554,14 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       }
       if (widget.browserCards != oldWidget.browserCards) {
         _browserCards = List<BrowserCard>.of(widget.browserCards);
+      }
+      if ((widget.decks != oldWidget.decks ||
+              widget.browserCards != oldWidget.browserCards) &&
+          widget.decks.isEmpty &&
+          widget.browserCards.isEmpty) {
+        _allDeckStats = _emptyDeckStatistics();
+        _statsByDeck = const {};
+        _todaySummary = studiedTodaySummary(0, 0);
       }
     }
   }
@@ -538,6 +604,19 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     } else {
       setState(() {
         _browserCards = [result.card, ..._browserCards];
+        if (!_decks.any((deck) => deck.name == result.card.deckName)) {
+          _decks = [
+            ..._decks,
+            Deck(
+              name: result.card.deckName,
+              cardCount: 1,
+              newCount: 1,
+              learnCount: 0,
+              dueCount: 0,
+            ),
+          ];
+          _decksNotifier.value = _decks;
+        }
       });
     }
   }
@@ -757,6 +836,19 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     }
     setState(() {
       _browserCards = [card, ..._browserCards];
+      if (!_decks.any((deck) => deck.name == card.deckName)) {
+        _decks = [
+          ..._decks,
+          Deck(
+            name: card.deckName,
+            cardCount: 1,
+            newCount: 1,
+            learnCount: 0,
+            dueCount: 0,
+          ),
+        ];
+        _decksNotifier.value = _decks;
+      }
     });
   }
 
@@ -1766,47 +1858,56 @@ class HomePage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  SizedBox(
-                    width: 44,
-                    child: Text(
-                      'New',
-                      textAlign: TextAlign.right,
-                      style: labelStyle,
+                  if (decks.isNotEmpty) ...[
+                    SizedBox(
+                      width: 44,
+                      child: Text(
+                        'New',
+                        textAlign: TextAlign.right,
+                        style: labelStyle,
+                      ),
                     ),
-                  ),
-                  SizedBox(
-                    width: 44,
-                    child: Text(
-                      'Learn',
-                      textAlign: TextAlign.right,
-                      style: labelStyle,
+                    SizedBox(
+                      width: 44,
+                      child: Text(
+                        'Learn',
+                        textAlign: TextAlign.right,
+                        style: labelStyle,
+                      ),
                     ),
-                  ),
-                  SizedBox(
-                    width: 44,
-                    child: Text(
-                      'Due',
-                      textAlign: TextAlign.right,
-                      style: labelStyle,
+                    SizedBox(
+                      width: 44,
+                      child: Text(
+                        'Due',
+                        textAlign: TextAlign.right,
+                        style: labelStyle,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
           ),
           Expanded(
-            child: ListView.builder(
-              itemCount: decks.length,
-              itemBuilder: (context, index) {
-                final deck = decks[index];
-                return DeckRow(
-                  deck: deck,
-                  cards: cards,
-                  onTap: onOpenDeck == null ? null : () => onOpenDeck!(deck),
-                  onLongPress: () => _showDeckActionsSheet(context, deck),
-                );
-              },
-            ),
+            child: decks.isEmpty
+                ? _EmptyDecksBody(
+                    onOpenDownloadDecks: onOpenDownloadDecks,
+                    onImportDeck: onImportDeck,
+                  )
+                : ListView.builder(
+                    itemCount: decks.length,
+                    itemBuilder: (context, index) {
+                      final deck = decks[index];
+                      return DeckRow(
+                        deck: deck,
+                        cards: cards,
+                        onTap: onOpenDeck == null
+                            ? null
+                            : () => onOpenDeck!(deck),
+                        onLongPress: () => _showDeckActionsSheet(context, deck),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -1828,6 +1929,121 @@ class HomePage extends StatelessWidget {
               height: 18 / 13,
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyDecksBody extends StatelessWidget {
+  const _EmptyDecksBody({
+    this.onOpenDownloadDecks,
+    this.onImportDeck,
+  });
+
+  final VoidCallback? onOpenDownloadDecks;
+  final VoidCallback? onImportDeck;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      key: const Key('home_empty_decks_state'),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: const BoxDecoration(
+                color: Color(0xFFECE9E0),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.layers_outlined,
+                size: 32,
+                color: Color(0xFF565862),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'No decks yet',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF1B1C22),
+              ),
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: const Text(
+                'Download decks from the catalog, import a .rdeck file, '
+                'or tap + to add your first card.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  height: 18 / 13,
+                  color: Color(0xFF565862),
+                ),
+              ),
+            ),
+            if (onOpenDownloadDecks != null) ...[
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                key: const Key('home_empty_download_button'),
+                onPressed: onOpenDownloadDecks,
+                icon: const Icon(Icons.download_outlined, size: 18),
+                label: const Text(
+                  'Download decks',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    height: 20 / 15,
+                  ),
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF1E50A2),
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+            ],
+            if (onImportDeck != null) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                key: const Key('home_empty_import_button'),
+                onPressed: onImportDeck,
+                icon: const Icon(Icons.file_open_outlined, size: 18),
+                label: const Text(
+                  'Import deck (.rdeck)',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    height: 20 / 15,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1E50A2),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFFDCD8CC)),
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

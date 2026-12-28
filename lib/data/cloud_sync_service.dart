@@ -394,22 +394,12 @@ class CloudSyncService {
         syncState.userId != null && syncState.userId != validSession.userId;
     if (switchedAccount) {
       await repository.clearLocalDataForAccountSwitch();
-      if (remoteDecks.isEmpty) {
-        await repository.seedIfEmpty();
-      } else {
-        await repository.applyRemoteSnapshot(
-          decks: remoteDecks,
-          cards: remoteCards,
-          reviewLogs: remoteLogs,
-        );
-      }
-    } else {
-      await repository.applyRemoteSnapshot(
-        decks: remoteDecks,
-        cards: remoteCards,
-        reviewLogs: remoteLogs,
-      );
     }
+    await repository.applyRemoteSnapshot(
+      decks: remoteDecks,
+      cards: remoteCards,
+      reviewLogs: remoteLogs,
+    );
 
     final dirty = await repository.loadDirtyBatch();
     await cloudSyncClient.upsertUserDecks(

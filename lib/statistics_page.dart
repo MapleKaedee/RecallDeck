@@ -354,42 +354,54 @@ class _StatisticsPageState extends State<StatisticsPage> {
                     const SizedBox(height: 10),
                     SizedBox(
                       height: 28,
-                      child: Row(
-                        children: [
-                          for (var i = 0; i < nonZeroSegments.length; i++) ...[
-                            if (i > 0) const SizedBox(width: 2),
-                            Expanded(
-                              flex: nonZeroSegments[i].count,
-                              child: Container(
-                                height: 28,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: nonZeroSegments[i].color,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                alignment: Alignment.centerLeft,
-                                child: nonZeroSegments[i].percent >= 5
-                                    ? FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          '${nonZeroSegments[i].percent}%',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            height: 16 / 12,
-                                            color: nonZeroSegments[i].textColor,
-                                          ),
-                                        ),
-                                      )
-                                    : null,
+                      child: nonZeroSegments.isEmpty
+                          ? Container(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECE9E0),
+                                borderRadius: BorderRadius.circular(4),
                               ),
+                            )
+                          : Row(
+                              children: [
+                                for (
+                                  var i = 0;
+                                  i < nonZeroSegments.length;
+                                  i++
+                                ) ...[
+                                  if (i > 0) const SizedBox(width: 2),
+                                  Expanded(
+                                    flex: nonZeroSegments[i].count,
+                                    child: Container(
+                                      height: 28,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: nonZeroSegments[i].color,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      alignment: Alignment.centerLeft,
+                                      child: nonZeroSegments[i].percent >= 5
+                                          ? FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              alignment: Alignment.centerLeft,
+                                              child: Text(
+                                                '${nonZeroSegments[i].percent}%',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w500,
+                                                  height: 16 / 12,
+                                                  color: nonZeroSegments[i]
+                                                      .textColor,
+                                                ),
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
-                          ],
-                        ],
-                      ),
                     ),
                     const SizedBox(height: 10),
                     Row(
@@ -440,10 +452,22 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    for (var i = 0; i < stats.progressRows.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 6),
-                      _MeterRow(progress: stats.progressRows[i]),
-                    ],
+                    if (stats.progressRows.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          'No decks yet',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF565862),
+                          ),
+                        ),
+                      )
+                    else
+                      for (var i = 0; i < stats.progressRows.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 6),
+                        _MeterRow(progress: stats.progressRows[i]),
+                      ],
                   ],
                 ),
               ),

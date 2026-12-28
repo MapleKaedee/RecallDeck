@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'data/auth_session_store.dart';
 import 'data/catalog_api_client.dart';
@@ -49,10 +50,13 @@ class _AccountPageState extends State<AccountPage> {
   final TextEditingController _displayNameController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
+  final TextEditingController _otpController = TextEditingController();
 
   AuthSession? _session;
+  String? _pendingOtpEmail;
   bool _isSignUpMode = false;
   bool _isBusy = false;
+  bool _isResending = false;
   String? _errorMessage;
   String? _infoMessage;
   int _pendingModerationCount = 0;
@@ -78,6 +82,7 @@ class _AccountPageState extends State<AccountPage> {
     _displayNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
+    _otpController.dispose();
     super.dispose();
   }
 
@@ -166,10 +171,13 @@ class _AccountPageState extends State<AccountPage> {
           }
         } else {
           setState(() {
-            _isSignUpMode = false;
+            _pendingOtpEmail = outcome.email;
+            _passwordController.clear();
+            _otpController.clear();
+            _errorMessage = null;
             _infoMessage =
-                'Account created for ${outcome.email}. '
-                'Check your email to confirm, then sign in.';
+                'We sent a verification code to ${outcome.email}. '
+                'Enter it below to activate your account.';
           });
         }
       } else {
@@ -203,6 +211,81 @@ class _AccountPageState extends State<AccountPage> {
       if (!mounted) {
         return;
       }
+      if (!_isSignUpMode && error.isEmailNotConfirmed) {
+        setState(() {
+          _pendingOtpEmail = email;
+          _otpController.clear();
+          _errorMessage = null;
+          _infoMessage =
+              'Your email is not confirmed yet. Enter the verification code '
+              'from your email or tap Resend code.';
+        });
+      } else {
+        setState(() {
+          _errorMessage = error.message;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBusy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleVerifyOtp() async {
+    final email = _pendingOtpEmail;
+    if (email == null) {
+      return;
+    }
+    final code = _otpController.text.replaceAll(RegExp(r'\s+'), '');
+    if (code.length < 6) {
+      setState(() {
+        _errorMessage = 'Enter the verification code from your email.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isBusy = true;
+      _errorMessage = null;
+      _infoMessage = null;
+    });
+
+    try {
+      final session = await widget.authClient.verifySignupOtp(
+        email: email,
+        token: code,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _pendingOtpEmail = null;
+        _otpController.clear();
+        _errorMessage = null;
+        _infoMessage = null;
+      });
+      _updateSession(session);
+      if (session.isAdmin) {
+        await _loadPendingModerationCount();
+      }
+      if (mounted && widget.initialPublishDeckName != null) {
+        await _openPublishDeck(initialDeckName: widget.initialPublishDeckName);
+      }
+    } on AuthOfflineException {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _errorMessage =
+            'No internet connection. Connect to verify your account.';
+      });
+    } on AuthApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _errorMessage = error.message;
       });
@@ -213,6 +296,57 @@ class _AccountPageState extends State<AccountPage> {
         });
       }
     }
+  }
+
+  Future<void> _handleResendOtp() async {
+    final email = _pendingOtpEmail;
+    if (email == null || _isBusy || _isResending) {
+      return;
+    }
+    setState(() {
+      _isResending = true;
+      _errorMessage = null;
+      _infoMessage = null;
+    });
+    try {
+      await widget.authClient.resendSignupOtp(email: email);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _infoMessage = 'A new verification code was sent to $email.';
+      });
+    } on AuthOfflineException {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _errorMessage =
+            'No internet connection. Connect to resend the code.';
+      });
+    } on AuthApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _errorMessage = error.message;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isResending = false;
+        });
+      }
+    }
+  }
+
+  void _exitOtpVerification() {
+    setState(() {
+      _pendingOtpEmail = null;
+      _otpController.clear();
+      _errorMessage = null;
+      _infoMessage = null;
+    });
   }
 
   Future<void> _handleSignOut() async {
@@ -322,9 +456,193 @@ class _AccountPageState extends State<AccountPage> {
         backgroundColor: const Color(0xFF1E50A2),
         foregroundColor: Colors.white,
       ),
-      body: session == null
-          ? _buildSignedOutBody()
-          : _buildSignedInBody(session),
+      body: session != null
+          ? _buildSignedInBody(session)
+          : (_pendingOtpEmail != null
+                ? _buildOtpVerificationBody(_pendingOtpEmail!)
+                : _buildSignedOutBody()),
+    );
+  }
+
+  Widget _buildOtpVerificationBody(String email) {
+    return SingleChildScrollView(
+      key: const Key('auth_otp_view'),
+      padding: const EdgeInsets.fromLTRB(16, 28, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Align(alignment: Alignment.centerLeft, child: RecallDeckLogo()),
+          const SizedBox(height: 12),
+          const Text(
+            'Verify your email',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w500,
+              height: 26 / 20,
+              color: Color(0xFF1B1C22),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Enter the verification code sent to $email '
+            'to activate your account.',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w400,
+              height: 18 / 13,
+              color: Color(0xFF565862),
+            ),
+          ),
+          const SizedBox(height: 24),
+          TextField(
+            key: const Key('auth_otp_field'),
+            controller: _otpController,
+            enabled: !_isBusy && !_isResending,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            autofillHints: const [AutofillHints.oneTimeCode],
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(10),
+            ],
+            textAlign: TextAlign.center,
+            onSubmitted: (_) =>
+                (_isBusy || _isResending) ? null : _handleVerifyOtp(),
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 6,
+              color: Color(0xFF1B1C22),
+            ),
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: Colors.white,
+              hintText: 'Enter code',
+              hintStyle: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w400,
+                letterSpacing: 0,
+                color: Color(0xFF6C6E78),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 14,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: Color(0xFFDCD8CC)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(
+                  color: Color(0xFF1E50A2),
+                  width: 2,
+                ),
+              ),
+              disabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: Color(0xFFDCD8CC)),
+              ),
+            ),
+          ),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFDF2F0),
+                borderRadius: BorderRadius.circular(6),
+                border: const Border(
+                  left: BorderSide(color: Color(0xFFBE3119), width: 3),
+                ),
+              ),
+              child: Text(
+                _errorMessage!,
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 17 / 12,
+                  color: Color(0xFF8C2312),
+                ),
+              ),
+            ),
+          ],
+          if (_infoMessage != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFCFE6D9),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                _infoMessage!,
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 17 / 12,
+                  color: Color(0xFF005A30),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 24),
+          FilledButton(
+            key: const Key('auth_otp_verify_button'),
+            onPressed: (_isBusy || _isResending) ? null : _handleVerifyOtp,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF1E50A2),
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            child: _isBusy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text(
+                    'Verify & activate',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton(
+            key: const Key('auth_otp_resend_button'),
+            onPressed: (_isBusy || _isResending) ? null : _handleResendOtp,
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF1E50A2),
+              side: const BorderSide(color: Color(0xFFDCD8CC)),
+              minimumSize: const Size.fromHeight(44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            child: Text(
+              _isResending ? 'Sending...' : 'Resend code',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            key: const Key('auth_otp_back_button'),
+            onPressed: (_isBusy || _isResending) ? null : _exitOtpVerification,
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF565862),
+            ),
+            child: const Text(
+              'Back to sign in',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

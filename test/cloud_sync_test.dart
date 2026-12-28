@@ -604,6 +604,11 @@ void main() {
       final switchResult = await serviceA.syncNow(sessionUser2);
       expect(switchResult.switchedAccount, isTrue);
       final user2Snap = await repoA.loadSnapshot();
+      expect(user2Snap.decks, isEmpty);
+      expect(user2Snap.browserCards, isEmpty);
+      expect(switchResult.pushedDecks, 0);
+      expect(switchResult.pushedCards, 0);
+      expect(server.decksByUser['user-2'] ?? const {}, isEmpty);
       expect(user2Snap.browserCards.any((c) => c.id == 'custom_a1'), isFalse);
       expect(server.cardsByUser['user-2']?.containsKey('custom_a1'), isFalse);
     } finally {

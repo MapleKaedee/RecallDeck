@@ -787,5 +787,348 @@ void main() {
         expect(queue[1]['status'], 'published');
       },
     );
+
+    test(
+      'SupabaseAuthClient supports signup OTP verification, resend, duplicate signup, and unconfirmed sign-in',
+      () async {
+        var verifySucceeds = true;
+        var resendMode = 'json';
+        final store = SqliteAuthSessionStore(db);
+
+        final mockClient = MockClient((request) async {
+          if (request.url.path == '/auth/v1/verify') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body, {
+              'email': 'otp@example.com',
+              'token': '12345678',
+              'type': 'signup',
+            });
+            if (!verifySucceeds) {
+              return _jsonResponse({
+                'error_code': 'otp_expired',
+                'msg': 'Token has expired or is invalid',
+              }, statusCode: 403);
+            }
+            return _jsonResponse(
+              _tokenPayload(
+                userId: 'user-otp',
+                email: 'otp@example.com',
+                displayName: 'OTP User',
+              ),
+            );
+          }
+          if (request.url.path == '/auth/v1/resend') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body, {'type': 'signup', 'email': 'otp@example.com'});
+            if (resendMode == 'empty') {
+              return http.Response('', 200);
+            }
+            if (resendMode == 'rate_limit') {
+              return _jsonResponse({
+                'error_code': 'over_email_send_rate_limit',
+                'msg': 'For security purposes, you can only request this once every 60 seconds.',
+              }, statusCode: 429);
+            }
+            return _jsonResponse(const {});
+          }
+          if (request.url.path == '/auth/v1/signup') {
+            return _jsonResponse({
+              'id': 'user-dup',
+              'email': 'dup@example.com',
+              'identities': const [],
+            });
+          }
+          if (request.url.path == '/auth/v1/token') {
+            return _jsonResponse({
+              'error_code': 'email_not_confirmed',
+              'msg': 'Email not confirmed',
+            }, statusCode: 400);
+          }
+          if (request.url.path == '/rest/v1/user_roles') {
+            return _jsonResponse(const [
+              {'role': 'admin'},
+            ]);
+          }
+          return _jsonResponse(const {}, statusCode: 404);
+        });
+
+        final authClient = SupabaseAuthClient(
+          baseUrl: 'https://example.supabase.co',
+          publishableKey: 'sb_publishable_test',
+          sessionStore: store,
+          httpClient: mockClient,
+          clock: () => fixedNow,
+        );
+        addTearDown(authClient.close);
+
+        final session = await authClient.verifySignupOtp(
+          email: ' otp@example.com ',
+          token: '1234 5678',
+        );
+        expect(session.userId, 'user-otp');
+        expect(session.email, 'otp@example.com');
+        expect(session.isAdmin, isTrue);
+        expect((await store.load())?.userId, 'user-otp');
+
+        verifySucceeds = false;
+        await expectLater(
+          authClient.verifySignupOtp(
+            email: 'otp@example.com',
+            token: '12345678',
+          ),
+          throwsA(
+            isA<AuthApiException>()
+                .having((e) => e.statusCode, 'statusCode', 403)
+                .having((e) => e.errorCode, 'errorCode', 'otp_expired'),
+          ),
+        );
+
+        await authClient.resendSignupOtp(email: ' otp@example.com ');
+        resendMode = 'empty';
+        await authClient.resendSignupOtp(email: 'otp@example.com');
+        resendMode = 'rate_limit';
+        await expectLater(
+          authClient.resendSignupOtp(email: 'otp@example.com'),
+          throwsA(
+            isA<AuthApiException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              429,
+            ),
+          ),
+        );
+
+        await expectLater(
+          authClient.signUp(
+            email: 'dup@example.com',
+            password: 'password123',
+          ),
+          throwsA(
+            isA<AuthApiException>().having(
+              (e) => e.errorCode,
+              'errorCode',
+              'user_already_exists',
+            ),
+          ),
+        );
+
+        await expectLater(
+          authClient.signIn(
+            email: 'otp@example.com',
+            password: 'password123',
+          ),
+          throwsA(
+            isA<AuthApiException>().having(
+              (e) => e.isEmailNotConfirmed,
+              'isEmailNotConfirmed',
+              isTrue,
+            ),
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'AccountPage signup activates via email OTP, supports resend, and recovers unconfirmed sign-in',
+      (WidgetTester tester) async {
+        var verifyCalls = 0;
+        var resendCalls = 0;
+        AuthSession? latestSession;
+
+        final mockClient = MockClient((request) async {
+          if (request.url.path == '/auth/v1/signup') {
+            return _jsonResponse({
+              'id': 'user-new',
+              'email': 'learner@example.com',
+              'identities': const [
+                {'id': 'ident-1'},
+              ],
+            });
+          }
+          if (request.url.path == '/auth/v1/resend') {
+            resendCalls++;
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body, {'type': 'signup', 'email': 'learner@example.com'});
+            return _jsonResponse(const {});
+          }
+          if (request.url.path == '/auth/v1/verify') {
+            verifyCalls++;
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['type'], 'signup');
+            expect(body['email'], 'learner@example.com');
+            if (body['token'] != '48291034') {
+              return _jsonResponse({
+                'error_code': 'otp_expired',
+                'msg': 'Token has expired or is invalid',
+              }, statusCode: 403);
+            }
+            return _jsonResponse(
+              _tokenPayload(
+                userId: 'user-new',
+                email: 'learner@example.com',
+                displayName: 'Learner',
+              ),
+            );
+          }
+          if (request.url.path == '/auth/v1/token') {
+            return _jsonResponse({
+              'error_code': 'email_not_confirmed',
+              'msg': 'Email not confirmed',
+            }, statusCode: 400);
+          }
+          if (request.url.path == '/auth/v1/logout') {
+            return http.Response('', 204);
+          }
+          if (request.url.path == '/rest/v1/user_roles') {
+            return _jsonResponse(const []);
+          }
+          return _jsonResponse(const {}, statusCode: 404);
+        });
+
+        final authClient = SupabaseAuthClient(
+          baseUrl: 'https://example.supabase.co',
+          publishableKey: 'sb_publishable_test',
+          sessionStore: SqliteAuthSessionStore(db),
+          httpClient: mockClient,
+          clock: () => fixedNow,
+        );
+        final apiClient = CatalogApiClient(
+          baseUrl: 'https://example.supabase.co',
+          publishableKey: 'sb_publishable_test',
+          httpClient: mockClient,
+        );
+        addTearDown(() {
+          authClient.close();
+          apiClient.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: AccountPage(
+              authClient: authClient,
+              catalogApiClient: apiClient,
+              initialSession: null,
+              onSessionChanged: (next) => latestSession = next,
+              decks: const [],
+              onExportDeckPackage: (name) async => DeckPackage(
+                exportedAt: fixedNow,
+                deckName: name,
+                cards: const [],
+              ),
+              onCatalogChanged: () async {},
+            ),
+          ),
+        );
+
+        await tester.tap(find.byKey(const Key('auth_tab_sign_up')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('auth_display_name_field')),
+          'Learner',
+        );
+        await tester.enterText(
+          find.byKey(const Key('auth_email_field')),
+          'learner@example.com',
+        );
+        await tester.enterText(
+          find.byKey(const Key('auth_password_field')),
+          'secret123',
+        );
+        await tester.tap(find.byKey(const Key('auth_submit_button')));
+        await pumpUntil(
+          tester,
+          () => find.byKey(const Key('auth_otp_view')).evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Verify your email'), findsOneWidget);
+        expect(find.textContaining('learner@example.com'), findsWidgets);
+
+        // Short / empty code fails validation locally without network request.
+        await tester.tap(find.byKey(const Key('auth_otp_verify_button')));
+        await tester.pump();
+        expect(
+          find.text('Enter the verification code from your email.'),
+          findsOneWidget,
+        );
+        expect(verifyCalls, 0);
+
+        // Resend code calls /auth/v1/resend and shows confirmation banner.
+        await tester.tap(find.byKey(const Key('auth_otp_resend_button')));
+        await pumpUntil(
+          tester,
+          () => find
+              .text('A new verification code was sent to learner@example.com.')
+              .evaluate()
+              .isNotEmpty,
+        );
+        expect(resendCalls, 1);
+
+        // Wrong code shows API error banner.
+        await tester.enterText(
+          find.byKey(const Key('auth_otp_field')),
+          '11111111',
+        );
+        await tester.tap(find.byKey(const Key('auth_otp_verify_button')));
+        await pumpUntil(
+          tester,
+          () => find
+              .text('Token has expired or is invalid')
+              .evaluate()
+              .isNotEmpty,
+        );
+        expect(verifyCalls, 1);
+        expect(latestSession, isNull);
+
+        // Valid 8-digit OTP activates and signs the user in.
+        await tester.enterText(
+          find.byKey(const Key('auth_otp_field')),
+          '48291034',
+        );
+        await tester.tap(find.byKey(const Key('auth_otp_verify_button')));
+        await pumpUntil(
+          tester,
+          () => find.byKey(const Key('account_sign_out')).evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+
+        expect(verifyCalls, 2);
+        expect(latestSession, isNotNull);
+        expect(latestSession!.userId, 'user-new');
+        expect(find.text('Learner'), findsOneWidget);
+
+        // Sign out and attempt sign-in with an unconfirmed account -> recovers to OTP screen.
+        await tester.tap(find.byKey(const Key('account_sign_out')));
+        await pumpUntil(
+          tester,
+          () =>
+              find.byKey(const Key('auth_tab_sign_in')).evaluate().isNotEmpty,
+        );
+        await tester.tap(find.byKey(const Key('auth_tab_sign_in')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('auth_email_field')),
+          'learner@example.com',
+        );
+        await tester.enterText(
+          find.byKey(const Key('auth_password_field')),
+          'secret123',
+        );
+        await tester.tap(find.byKey(const Key('auth_submit_button')));
+        await pumpUntil(
+          tester,
+          () => find.byKey(const Key('auth_otp_view')).evaluate().isNotEmpty,
+        );
+        expect(
+          find.textContaining('Your email is not confirmed yet.'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('auth_otp_back_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('auth_otp_view')), findsNothing);
+        expect(find.byKey(const Key('auth_submit_button')), findsOneWidget);
+      },
+    );
   });
 }

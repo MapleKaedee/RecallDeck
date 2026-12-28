@@ -15,10 +15,19 @@ class AuthOfflineException implements Exception {
 }
 
 class AuthApiException implements Exception {
-  const AuthApiException(this.message, {this.statusCode});
+  const AuthApiException(this.message, {this.statusCode, this.errorCode});
 
   final int? statusCode;
+  final String? errorCode;
   final String message;
+
+  bool get isEmailNotConfirmed {
+    final code = errorCode?.trim().toLowerCase();
+    if (code == 'email_not_confirmed') {
+      return true;
+    }
+    return message.toLowerCase().contains('email not confirmed');
+  }
 
   @override
   String toString() => 'AuthApiException($statusCode): $message';
@@ -119,10 +128,51 @@ class SupabaseAuthClient {
         email: trimmedEmail,
       );
     }
+    final rawIdentities =
+        json['identities'] ??
+        (json['user'] is Map ? (json['user'] as Map)['identities'] : null);
+    if (rawIdentities is List && rawIdentities.isEmpty) {
+      throw const AuthApiException(
+        'An account with this email already exists. Please sign in instead.',
+        errorCode: 'user_already_exists',
+      );
+    }
     return SignUpOutcome(
       session: null,
       requiresEmailConfirmation: true,
       email: trimmedEmail,
+    );
+  }
+
+  Future<AuthSession> verifySignupOtp({
+    required String email,
+    required String token,
+  }) async {
+    final trimmedEmail = email.trim();
+    final normalizedToken = token.replaceAll(RegExp(r'\s+'), '');
+    final uri = Uri.parse('$baseUrl/auth/v1/verify');
+    final json = await _sendJsonPost(
+      uri,
+      body: {
+        'email': trimmedEmail,
+        'token': normalizedToken,
+        'type': 'signup',
+      },
+    );
+    final session = await _sessionFromTokenResponse(
+      json,
+      fallbackEmail: trimmedEmail,
+    );
+    await sessionStore.save(session);
+    return session;
+  }
+
+  Future<void> resendSignupOtp({required String email}) async {
+    final uri = Uri.parse('$baseUrl/auth/v1/resend');
+    await _sendJsonPost(
+      uri,
+      body: {'type': 'signup', 'email': email.trim()},
+      allowEmptyResponse: true,
     );
   }
 
@@ -261,6 +311,7 @@ class SupabaseAuthClient {
   Future<Map<String, dynamic>> _sendJsonPost(
     Uri uri, {
     required Map<String, Object?> body,
+    bool allowEmptyResponse = false,
   }) async {
     http.Response response;
     try {
@@ -285,13 +336,31 @@ class SupabaseAuthClient {
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final message = _extractErrorMessage(decoded, response.statusCode);
-      throw AuthApiException(message, statusCode: response.statusCode);
+      throw AuthApiException(
+        message,
+        statusCode: response.statusCode,
+        errorCode: _extractErrorCode(decoded),
+      );
+    }
+
+    if (allowEmptyResponse && text.trim().isEmpty) {
+      return <String, dynamic>{};
     }
 
     if (decoded is! Map) {
       throw const AuthApiException('Invalid response format from auth server.');
     }
     return Map<String, dynamic>.from(decoded);
+  }
+
+  String? _extractErrorCode(Object? decoded) {
+    if (decoded is Map) {
+      final value = decoded['error_code'];
+      if (value is String && value.trim().isNotEmpty) {
+        return value.trim();
+      }
+    }
+    return null;
   }
 
   String _extractErrorMessage(Object? decoded, int statusCode) {
