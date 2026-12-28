@@ -16,6 +16,13 @@ coverage/
 /android/app/release/
 /android/.kotlin/
 
+# Android release signing
+/android/key.properties
+/android/*.jks
+/android/*.keystore
+/android/app/*.jks
+/android/app/*.keystore
+
 # Editors and temporary files
 *.iml
 *.class

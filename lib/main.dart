@@ -8,6 +8,7 @@ import 'card_browser_page.dart';
 import 'card_editor_page.dart';
 import 'config/supabase_config.dart';
 import 'data/app_database.dart';
+import 'data/app_updater.dart';
 import 'data/auth_session_store.dart';
 import 'data/catalog_api_client.dart';
 import 'data/cloud_sync_models.dart';
@@ -25,12 +26,14 @@ import 'models.dart';
 import 'publish_deck_page.dart';
 import 'sidebar.dart';
 import 'statistics_page.dart';
+import 'update_dialog.dart';
 
 export 'account_page.dart';
 export 'card_browser_page.dart';
 export 'card_editor_page.dart';
 export 'config/supabase_config.dart';
 export 'data/app_database.dart';
+export 'data/app_updater.dart';
 export 'data/auth_session_store.dart';
 export 'data/catalog_api_client.dart';
 export 'data/cloud_sync_models.dart';
@@ -49,6 +52,7 @@ export 'my_submissions_page.dart';
 export 'publish_deck_page.dart';
 export 'sidebar.dart';
 export 'statistics_page.dart';
+export 'update_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -80,6 +84,10 @@ Future<void> main() async {
           baseUrl: supabaseConfig.url,
           publishableKey: supabaseConfig.publishableKey,
         );
+  final appUpdater =
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+      ? AppUpdater()
+      : null;
   runApp(
     RecallDeckApp(
       repository: repository,
@@ -87,6 +95,7 @@ Future<void> main() async {
       authClient: authClient,
       cloudSyncClient: cloudSyncClient,
       deckFileService: const PlatformDeckFileService(),
+      appUpdater: appUpdater,
     ),
   );
 }
@@ -99,6 +108,7 @@ class RecallDeckApp extends StatelessWidget {
     this.authClient,
     this.cloudSyncClient,
     this.deckFileService,
+    this.appUpdater,
   });
 
   final RecallRepository? repository;
@@ -106,6 +116,7 @@ class RecallDeckApp extends StatelessWidget {
   final SupabaseAuthClient? authClient;
   final CloudSyncClient? cloudSyncClient;
   final DeckFileService? deckFileService;
+  final AppUpdater? appUpdater;
 
   // This widget is the root of your application.
   @override
@@ -125,6 +136,7 @@ class RecallDeckApp extends StatelessWidget {
         authClient: authClient,
         cloudSyncClient: cloudSyncClient,
         deckFileService: deckFileService,
+        appUpdater: appUpdater,
       ),
     );
   }
@@ -143,6 +155,7 @@ class RecallDeckShell extends StatefulWidget {
     this.authClient,
     this.cloudSyncClient,
     this.deckFileService,
+    this.appUpdater,
   });
 
   final List<Deck> decks;
@@ -155,6 +168,7 @@ class RecallDeckShell extends StatefulWidget {
   final SupabaseAuthClient? authClient;
   final CloudSyncClient? cloudSyncClient;
   final DeckFileService? deckFileService;
+  final AppUpdater? appUpdater;
 
   @override
   State<RecallDeckShell> createState() => _RecallDeckShellState();
@@ -188,6 +202,10 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
   late List<BrowserCard> _browserCards;
   DeckStatistics _allDeckStats = demoAllDeckStatistics;
   Map<String, DeckStatistics> _statsByDeck = demoDeckStatisticsByName;
+  AppUpdateRelease? _availableUpdate;
+  AppVersion? _installedVersion;
+  bool _updateBannerDismissed = false;
+  bool _isCheckingUpdate = false;
   String _todaySummary = 'Studied 24 cards in 4 min today';
 
   @override
@@ -202,6 +220,82 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       _reloadFromRepository();
     }
     _restoreAuthSession();
+    if (widget.appUpdater != null) {
+      unawaited(_checkForUpdates(manual: false));
+    }
+  }
+
+  Future<void> _checkForUpdates({required bool manual}) async {
+    final updater = widget.appUpdater;
+    if (updater == null || _isCheckingUpdate) {
+      return;
+    }
+    _isCheckingUpdate = true;
+    try {
+      final result = await updater.checkForUpdate();
+      if (!mounted) {
+        return;
+      }
+      if (result.hasUpdate && result.latestRelease != null) {
+        setState(() {
+          _availableUpdate = result.latestRelease;
+          _installedVersion = result.currentVersion;
+          _updateBannerDismissed = false;
+        });
+        if (manual) {
+          await showAppUpdateDialog(
+            context,
+            updater: updater,
+            currentVersion: result.currentVersion,
+            release: result.latestRelease!,
+          );
+        }
+      } else if (manual) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'RecallDeck is up to date (${result.currentVersion.displayLabel}).',
+            ),
+          ),
+        );
+      }
+    } on UpdateOfflineException {
+      if (mounted && manual) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('No internet connection to check for updates.'),
+          ),
+        );
+      }
+    } on UpdateApiException catch (error) {
+      if (mounted && manual) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } catch (error) {
+      if (mounted && manual) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Could not check for updates: $error')),
+        );
+      }
+    } finally {
+      _isCheckingUpdate = false;
+    }
+  }
+
+  void _openAvailableUpdateDialog() {
+    final updater = widget.appUpdater;
+    final release = _availableUpdate;
+    final currentVersion = _installedVersion;
+    if (updater == null || release == null || currentVersion == null) {
+      return;
+    }
+    showAppUpdateDialog(
+      context,
+      updater: updater,
+      currentVersion: currentVersion,
+      release: release,
+    );
   }
 
   @override
@@ -1046,6 +1140,13 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
             isOffline: homeIsOffline,
             isSyncing: syncState.isSyncing,
             showOfflineBanner: homeShowOfflineBanner,
+            availableUpdate: _updateBannerDismissed ? null : _availableUpdate,
+            onOpenUpdateDialog: _openAvailableUpdateDialog,
+            onDismissUpdateBanner: () =>
+                setState(() => _updateBannerDismissed = true),
+            onCheckForUpdates: widget.appUpdater != null
+                ? () => _checkForUpdates(manual: true)
+                : null,
             onOpenDeck: (deck) => _openDeckFromHome(context, deck),
             onOpenDownloadDecks: () {
               setState(() {
@@ -1162,6 +1263,10 @@ class HomePage extends StatelessWidget {
     this.isOffline = false,
     this.isSyncing = false,
     this.showOfflineBanner = false,
+    this.availableUpdate,
+    this.onOpenUpdateDialog,
+    this.onDismissUpdateBanner,
+    this.onCheckForUpdates,
     this.onOpenDeck,
     this.onOpenDownloadDecks,
     this.onOpenAccount,
@@ -1181,6 +1286,10 @@ class HomePage extends StatelessWidget {
   final bool isOffline;
   final bool isSyncing;
   final bool showOfflineBanner;
+  final AppUpdateRelease? availableUpdate;
+  final VoidCallback? onOpenUpdateDialog;
+  final VoidCallback? onDismissUpdateBanner;
+  final VoidCallback? onCheckForUpdates;
   final ValueChanged<Deck>? onOpenDeck;
   final VoidCallback? onOpenDownloadDecks;
   final VoidCallback? onOpenAccount;
@@ -1457,10 +1566,12 @@ class HomePage extends StatelessWidget {
                 onImportDeck?.call();
               } else if (value == 'export') {
                 _showDeckExportPicker(context);
+              } else if (value == 'check_update') {
+                onCheckForUpdates?.call();
               }
             },
-            itemBuilder: (context) => const [
-              PopupMenuItem<String>(
+            itemBuilder: (context) => [
+              const PopupMenuItem<String>(
                 value: 'download',
                 key: Key('home_menu_download_decks'),
                 child: Row(
@@ -1481,7 +1592,7 @@ class HomePage extends StatelessWidget {
                   ],
                 ),
               ),
-              PopupMenuItem<String>(
+              const PopupMenuItem<String>(
                 value: 'import',
                 key: Key('home_menu_import_deck'),
                 child: Row(
@@ -1502,7 +1613,7 @@ class HomePage extends StatelessWidget {
                   ],
                 ),
               ),
-              PopupMenuItem<String>(
+              const PopupMenuItem<String>(
                 value: 'export',
                 key: Key('home_menu_export_deck'),
                 child: Row(
@@ -1523,6 +1634,28 @@ class HomePage extends StatelessWidget {
                   ],
                 ),
               ),
+              if (onCheckForUpdates != null)
+                const PopupMenuItem<String>(
+                  value: 'check_update',
+                  key: Key('home_menu_check_updates'),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.system_update_outlined,
+                        size: 20,
+                        color: Color(0xFF565862),
+                      ),
+                      SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          'Check for updates',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ],
@@ -1558,6 +1691,62 @@ class HomePage extends StatelessWidget {
                         color: Color(0xFF1B1C22),
                       ),
                     ),
+                  ),
+                ],
+              ),
+            ),
+          if (availableUpdate != null)
+            Container(
+              key: const Key('home_update_banner'),
+              width: double.infinity,
+              constraints: const BoxConstraints(minHeight: 48),
+              color: const Color(0xFFDDE5F3),
+              padding: const EdgeInsets.only(left: 16, right: 4),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.system_update_outlined,
+                    size: 20,
+                    color: Color(0xFF1E50A2),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Update available · ${availableUpdate!.version.displayLabel}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF1E50A2),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('home_update_banner_action'),
+                    onPressed: onOpenUpdateDialog,
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF1E50A2),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 36),
+                    ),
+                    child: const Text(
+                      'Update',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('home_update_banner_dismiss'),
+                    onPressed: onDismissUpdateBanner,
+                    icon: const Icon(
+                      Icons.close,
+                      size: 18,
+                      color: Color(0xFF1E50A2),
+                    ),
+                    tooltip: 'Dismiss update notice',
                   ),
                 ],
               ),
