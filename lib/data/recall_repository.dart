@@ -5,6 +5,8 @@ import 'package:sqflite/sqflite.dart';
 import '../demo_data.dart';
 import '../formatters.dart';
 import '../models.dart';
+import 'app_database.dart';
+import 'cloud_sync_models.dart';
 import 'deck_package.dart';
 import 'srs_scheduler.dart';
 
@@ -32,6 +34,7 @@ class RecallRepository {
 
   final Database db;
   final DateTime Function() _clock;
+  final math.Random _random = math.Random();
 
   static const _monthNames = <String>[
     'Jan',
@@ -54,6 +57,10 @@ class RecallRepository {
     '食べる': 'Ichidan verb',
   };
 
+  String _nextRandomHex() {
+    return _random.nextInt(0x1000000).toRadixString(16).padLeft(6, '0');
+  }
+
   Future<void> seedIfEmpty() async {
     final countResult = await db.rawQuery('SELECT COUNT(*) AS cnt FROM decks');
     final deckCount = Sqflite.firstIntValue(countResult) ?? 0;
@@ -69,10 +76,20 @@ class RecallRepository {
       final deckIdsByName = <String, int>{};
       for (var i = 0; i < demoDecks.length; i++) {
         final deck = demoDecks[i];
+        final syncId = AppDatabase.deterministicDeckSyncId(
+          name: deck.name,
+          slug: deck.sourceSlug,
+        );
         final deckId = await txn.insert('decks', {
           'name': deck.name,
           'slug': deck.sourceSlug,
+          'sync_id': syncId,
           'created_at': baseCreatedAt + i,
+          // Keep seeded rows at updated_at = 1 so fresh installs never
+          // overwrite real user edits or reviews pulled from the cloud.
+          'updated_at': 1,
+          'deleted_at': null,
+          'dirty': 1,
         });
         deckIdsByName[deck.name] = deckId;
       }
@@ -100,6 +117,9 @@ class RecallRepository {
           'ease_factor': 2.5,
           'review_count': card.reviewCount,
           'created_at': baseCreatedAt - 1000 - i,
+          'updated_at': 1,
+          'deleted_at': null,
+          'dirty': 1,
         });
       }
     });
@@ -144,16 +164,27 @@ class RecallRepository {
       1,
     ).millisecondsSinceEpoch;
 
-    final deckRows = await db.query('decks', orderBy: 'id ASC');
+    final deckRows = await db.query(
+      'decks',
+      where: 'deleted_at IS NULL',
+      orderBy: 'id ASC',
+    );
     final cardRows = await db.query(
       'cards',
+      where: 'deleted_at IS NULL',
       orderBy: 'created_at DESC, id ASC',
     );
-    final logRows = await db.query(
-      'review_logs',
-      where: 'reviewed_at >= ?',
-      whereArgs: [yearAgoMs],
-      orderBy: 'reviewed_at ASC',
+    final logRows = await db.rawQuery(
+      '''
+      SELECT r.* FROM review_logs r
+      INNER JOIN cards c ON c.id = r.card_id
+      INNER JOIN decks d ON d.id = r.deck_id
+      WHERE r.reviewed_at >= ?
+        AND c.deleted_at IS NULL
+        AND d.deleted_at IS NULL
+      ORDER BY r.reviewed_at ASC
+      ''',
+      [yearAgoMs],
     );
 
     final deckNamesById = <int, String>{};
@@ -170,11 +201,12 @@ class RecallRepository {
     final browserCards = <BrowserCard>[];
     for (final row in cardRows) {
       final deckId = row['deck_id']! as int;
-      cardsByDeckId
-          .putIfAbsent(deckId, () => <Map<String, Object?>>[])
-          .add(row);
+      if (!deckNamesById.containsKey(deckId)) {
+        continue;
+      }
+      cardsByDeckId[deckId]!.add(row);
       browserCards.add(
-        _mapBrowserCard(row, deckNamesById[deckId] ?? '', today, endOfTodayMs),
+        _mapBrowserCard(row, deckNamesById[deckId]!, today, endOfTodayMs),
       );
     }
 
@@ -466,6 +498,8 @@ class RecallRepository {
       SELECT c.* FROM cards c
       INNER JOIN decks d ON d.id = c.deck_id
       WHERE d.name = ?
+        AND d.deleted_at IS NULL
+        AND c.deleted_at IS NULL
         AND (
           c.state = 'learning'
           OR c.state = 'new'
@@ -524,7 +558,10 @@ class RecallRepository {
         'ease_factor': 2.5,
         'review_count': 0,
         'created_at': createdAt,
-      });
+        'updated_at': nowMs,
+        'deleted_at': null,
+        'dirty': 1,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
     return card.copyWith(
       dueLabel: 'New',
@@ -547,6 +584,8 @@ class RecallRepository {
           'word_class': card.wordClass,
           'example': card.example,
           'translation': card.translation,
+          'updated_at': nowMs,
+          'dirty': 1,
         },
         where: 'id = ?',
         whereArgs: [card.id],
@@ -558,10 +597,17 @@ class RecallRepository {
     if (cardIds.isEmpty) {
       return;
     }
+    final nowMs = _clock().millisecondsSinceEpoch;
     await db.transaction((txn) async {
       final batch = txn.batch();
       for (final id in cardIds) {
-        batch.delete('cards', where: 'id = ?', whereArgs: [id]);
+        batch.update(
+          'cards',
+          {'deleted_at': nowMs, 'updated_at': nowMs, 'dirty': 1},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        batch.delete('review_logs', where: 'card_id = ?', whereArgs: [id]);
       }
       await batch.commit(noResult: true);
     });
@@ -573,43 +619,99 @@ class RecallRepository {
   }) async {
     final nowMs = _clock().millisecondsSinceEpoch;
     final cardsToInsert = cards ?? catalogDeck.sampleCards;
+    final syncId = 'catalog:${catalogDeck.slug}';
     await db.transaction((txn) async {
       final existing = await txn.query(
         'decks',
-        columns: ['id'],
-        where: 'slug = ? OR name = ?',
-        whereArgs: [catalogDeck.slug, catalogDeck.name],
+        columns: ['id', 'deleted_at'],
+        where: 'sync_id = ? OR slug = ? OR name = ?',
+        whereArgs: [syncId, catalogDeck.slug, catalogDeck.name],
         limit: 1,
       );
+      int deckId;
       if (existing.isNotEmpty) {
-        return;
+        final deletedAt = existing.first['deleted_at'] as int?;
+        if (deletedAt == null) {
+          return;
+        }
+        deckId = existing.first['id']! as int;
+        await txn.update(
+          'decks',
+          {
+            'slug': catalogDeck.slug,
+            'sync_id': syncId,
+            'deleted_at': null,
+            'updated_at': nowMs,
+            'dirty': 1,
+          },
+          where: 'id = ?',
+          whereArgs: [deckId],
+        );
+      } else {
+        deckId = await txn.insert('decks', {
+          'name': catalogDeck.name,
+          'slug': catalogDeck.slug,
+          'sync_id': syncId,
+          'created_at': nowMs,
+          'updated_at': nowMs,
+          'deleted_at': null,
+          'dirty': 1,
+        });
       }
-      final deckId = await txn.insert('decks', {
-        'name': catalogDeck.name,
-        'slug': catalogDeck.slug,
-        'created_at': nowMs,
-      });
-      final batch = txn.batch();
       for (var i = 0; i < cardsToInsert.length; i++) {
         final card = cardsToInsert[i];
-        batch.insert('cards', {
-          'id': card.id,
-          'deck_id': deckId,
-          'term': card.term,
-          'reading': card.reading,
-          'meaning': card.meaning,
-          'word_class': card.wordClass,
-          'example': card.example,
-          'translation': card.translation,
-          'state': 'new',
-          'due_at': null,
-          'interval_days': 0,
-          'ease_factor': 2.5,
-          'review_count': 0,
-          'created_at': nowMs + (cardsToInsert.length - i),
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        final existingCard = await txn.query(
+          'cards',
+          columns: ['deleted_at'],
+          where: 'id = ?',
+          whereArgs: [card.id],
+          limit: 1,
+        );
+        if (existingCard.isEmpty) {
+          await txn.insert('cards', {
+            'id': card.id,
+            'deck_id': deckId,
+            'term': card.term,
+            'reading': card.reading,
+            'meaning': card.meaning,
+            'word_class': card.wordClass,
+            'example': card.example,
+            'translation': card.translation,
+            'state': 'new',
+            'due_at': null,
+            'interval_days': 0,
+            'ease_factor': 2.5,
+            'review_count': 0,
+            'created_at': nowMs + (cardsToInsert.length - i),
+            'updated_at': nowMs,
+            'deleted_at': null,
+            'dirty': 1,
+          });
+        } else if (existingCard.first['deleted_at'] != null) {
+          await txn.update(
+            'cards',
+            {
+              'deck_id': deckId,
+              'term': card.term,
+              'reading': card.reading,
+              'meaning': card.meaning,
+              'word_class': card.wordClass,
+              'example': card.example,
+              'translation': card.translation,
+              'state': 'new',
+              'due_at': null,
+              'interval_days': 0,
+              'ease_factor': 2.5,
+              'review_count': 0,
+              'deleted_at': null,
+              'updated_at': nowMs,
+              'dirty': 1,
+            },
+            where: 'id = ?',
+            whereArgs: [card.id],
+          );
+        }
       }
-      await batch.commit(noResult: true);
     });
   }
 
@@ -617,7 +719,7 @@ class RecallRepository {
     final deckRows = await db.query(
       'decks',
       columns: ['id', 'name'],
-      where: 'name = ?',
+      where: 'name = ? AND deleted_at IS NULL',
       whereArgs: [deckName],
       limit: 1,
     );
@@ -635,7 +737,7 @@ class RecallRepository {
         'example',
         'translation',
       ],
-      where: 'deck_id = ?',
+      where: 'deck_id = ? AND deleted_at IS NULL',
       whereArgs: [deckId],
       orderBy: 'created_at ASC, id ASC',
     );
@@ -691,6 +793,9 @@ class RecallRepository {
           'ease_factor': 2.5,
           'review_count': 0,
           'created_at': baseTs + (package.cards.length - i),
+          'updated_at': nowMs,
+          'deleted_at': null,
+          'dirty': 1,
         });
       }
       await batch.commit(noResult: true);
@@ -704,10 +809,11 @@ class RecallRepository {
     required int durationMs,
   }) async {
     final now = _clock();
+    final nowMs = now.millisecondsSinceEpoch;
     await db.transaction((txn) async {
       final rows = await txn.query(
         'cards',
-        where: 'id = ?',
+        where: 'id = ? AND deleted_at IS NULL',
         whereArgs: [cardId],
         limit: 1,
       );
@@ -729,6 +835,7 @@ class RecallRepository {
         now: now,
       );
 
+      final nextReviewCount = reviewCount + 1;
       await txn.update(
         'cards',
         {
@@ -736,37 +843,609 @@ class RecallRepository {
           'due_at': result.dueAt.millisecondsSinceEpoch,
           'interval_days': result.intervalDays,
           'ease_factor': result.easeFactor,
-          'review_count': reviewCount + 1,
+          'review_count': nextReviewCount,
+          'updated_at': nowMs,
+          'dirty': 1,
         },
         where: 'id = ?',
         whereArgs: [cardId],
       );
 
       await txn.insert('review_logs', {
+        'sync_id': 'log_${nowMs}_${cardId}_$nextReviewCount',
         'card_id': cardId,
         'deck_id': deckId,
         'rating': rating.value,
         'duration_ms': math.max(0, durationMs),
-        'reviewed_at': now.millisecondsSinceEpoch,
+        'reviewed_at': nowMs,
+        'dirty': 1,
       });
     });
+  }
+
+  Future<SyncStateRecord> loadSyncState() async {
+    final stateRows = await db.query('sync_state', where: 'id = 1', limit: 1);
+    final dirtyDecks =
+        Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM decks WHERE dirty = 1'),
+        ) ??
+        0;
+    final dirtyCards =
+        Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM cards WHERE dirty = 1'),
+        ) ??
+        0;
+    final dirtyLogs =
+        Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM review_logs WHERE dirty = 1'),
+        ) ??
+        0;
+    final pendingChanges = dirtyDecks + dirtyCards + dirtyLogs;
+
+    if (stateRows.isEmpty) {
+      return SyncStateRecord(pendingChanges: pendingChanges);
+    }
+    final row = stateRows.first;
+    final lastSyncedRaw = row['last_synced_at'] as int?;
+    return SyncStateRecord(
+      userId: row['user_id'] as String?,
+      lastSyncedAt: lastSyncedRaw == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(lastSyncedRaw, isUtc: true),
+      lastError: row['last_error'] as String?,
+      pendingChanges: pendingChanges,
+    );
+  }
+
+  Future<void> saveSyncState({
+    String? userId,
+    DateTime? lastSyncedAt,
+    String? lastError,
+    bool clearError = false,
+  }) async {
+    final existingRows = await db.query(
+      'sync_state',
+      where: 'id = 1',
+      limit: 1,
+    );
+    final existing = existingRows.isEmpty ? null : existingRows.first;
+    final nextUserId = userId ?? (existing?['user_id'] as String?);
+    final nextLastSyncedAt = lastSyncedAt != null
+        ? lastSyncedAt.toUtc().millisecondsSinceEpoch
+        : (existing?['last_synced_at'] as int?);
+    final nextLastError = clearError
+        ? null
+        : (lastError ?? (existing?['last_error'] as String?));
+
+    await db.insert('sync_state', {
+      'id': 1,
+      'user_id': nextUserId,
+      'last_synced_at': nextLastSyncedAt,
+      'last_error': nextLastError,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> clearLocalDataForAccountSwitch() async {
+    await db.transaction((txn) async {
+      await txn.delete('review_logs');
+      await txn.delete('cards');
+      await txn.delete('decks');
+      await txn.delete('sync_state');
+    });
+  }
+
+  Future<void> applyRemoteSnapshot({
+    required List<SyncDeckRecord> decks,
+    required List<SyncCardRecord> cards,
+    required List<SyncReviewLogRecord> reviewLogs,
+  }) async {
+    await db.transaction((txn) async {
+      // 1. Merge decks.
+      for (final remote in decks) {
+        Map<String, Object?>? local;
+        final bySyncId = await txn.query(
+          'decks',
+          where: 'sync_id = ?',
+          whereArgs: [remote.syncId],
+          limit: 1,
+        );
+        if (bySyncId.isNotEmpty) {
+          local = bySyncId.first;
+        } else if (remote.slug != null && remote.slug!.trim().isNotEmpty) {
+          final bySlug = await txn.query(
+            'decks',
+            where: 'slug = ?',
+            whereArgs: [remote.slug],
+            limit: 1,
+          );
+          if (bySlug.isNotEmpty) {
+            local = bySlug.first;
+          }
+        }
+        if (local == null) {
+          final byName = await txn.query(
+            'decks',
+            where: 'name = ?',
+            whereArgs: [remote.name],
+            limit: 1,
+          );
+          if (byName.isNotEmpty) {
+            local = byName.first;
+          }
+        }
+
+        if (local == null) {
+          final uniqueName = await _pickUniqueDeckName(txn, remote.name);
+          final safeSlug = await _resolveSlugForInsert(txn, remote.slug);
+          await txn.insert('decks', {
+            'name': uniqueName,
+            'slug': safeSlug,
+            'sync_id': remote.syncId,
+            'created_at': remote.createdAtMs,
+            'updated_at': remote.updatedAtMs,
+            'deleted_at': remote.deletedAtMs,
+            'dirty': 0,
+          });
+        } else {
+          final localId = local['id']! as int;
+          final localCreatedAt = local['created_at']! as int;
+          final localUpdatedAt = local['updated_at']! as int;
+          final localSlug = local['slug'] as String?;
+          final remoteWins = remote.updatedAtMs >= localUpdatedAt;
+
+          if (remoteWins) {
+            final uniqueName = await _pickUniqueDeckName(
+              txn,
+              remote.name,
+              excludeDeckId: localId,
+            );
+            final safeSlug = await _resolveSlugForUpdate(
+              txn,
+              remote.slug,
+              excludeDeckId: localId,
+              fallbackSlug: localSlug,
+            );
+            await txn.update(
+              'decks',
+              {
+                'sync_id': remote.syncId,
+                'name': uniqueName,
+                'slug': safeSlug,
+                'created_at': math.min(localCreatedAt, remote.createdAtMs),
+                'updated_at': remote.updatedAtMs,
+                'deleted_at': remote.deletedAtMs,
+                'dirty': 0,
+              },
+              where: 'id = ?',
+              whereArgs: [localId],
+            );
+          } else {
+            await txn.update(
+              'decks',
+              {'sync_id': remote.syncId, 'dirty': 1},
+              where: 'id = ?',
+              whereArgs: [localId],
+            );
+          }
+        }
+      }
+
+      // Build sync_id -> local deck_id map after deck merge.
+      final allDecks = await txn.query('decks', columns: ['id', 'sync_id']);
+      final deckIdBySyncId = <String, int>{
+        for (final row in allDecks)
+          if (row['sync_id'] is String && (row['sync_id'] as String).isNotEmpty)
+            row['sync_id']! as String: row['id']! as int,
+      };
+
+      // 2. Merge cards (content by updated_at, SRS by review_count then updated_at).
+      for (final remote in cards) {
+        final localDeckId = deckIdBySyncId[remote.deckSyncId];
+        if (localDeckId == null) {
+          continue;
+        }
+        final existingRows = await txn.query(
+          'cards',
+          where: 'id = ?',
+          whereArgs: [remote.id],
+          limit: 1,
+        );
+        if (existingRows.isEmpty) {
+          await txn.insert('cards', {
+            'id': remote.id,
+            'deck_id': localDeckId,
+            'term': remote.term,
+            'reading': remote.reading,
+            'meaning': remote.meaning,
+            'word_class': remote.wordClass,
+            'example': remote.example,
+            'translation': remote.translation,
+            'state': remote.state,
+            'due_at': remote.dueAtMs,
+            'interval_days': remote.intervalDays,
+            'ease_factor': remote.easeFactor,
+            'review_count': remote.reviewCount,
+            'created_at': remote.createdAtMs,
+            'updated_at': remote.updatedAtMs,
+            'deleted_at': remote.deletedAtMs,
+            'dirty': 0,
+          });
+          if (remote.deletedAtMs != null) {
+            await txn.delete(
+              'review_logs',
+              where: 'card_id = ?',
+              whereArgs: [remote.id],
+            );
+          }
+        } else {
+          final local = existingRows.first;
+          final localUpdatedAt = local['updated_at']! as int;
+          final localCreatedAt = local['created_at']! as int;
+          final localReviewCount = local['review_count']! as int;
+          final remoteContentWins = remote.updatedAtMs >= localUpdatedAt;
+          final remoteSrsWins =
+              remote.reviewCount > localReviewCount ||
+              (remote.reviewCount == localReviewCount &&
+                  remote.updatedAtMs >= localUpdatedAt);
+
+          final winningDeletedAt = remoteContentWins
+              ? remote.deletedAtMs
+              : (local['deleted_at'] as int?);
+
+          await txn.update(
+            'cards',
+            {
+              'deck_id': remoteContentWins ? localDeckId : local['deck_id'],
+              'term': remoteContentWins ? remote.term : local['term'],
+              'reading': remoteContentWins ? remote.reading : local['reading'],
+              'meaning': remoteContentWins ? remote.meaning : local['meaning'],
+              'word_class': remoteContentWins
+                  ? remote.wordClass
+                  : local['word_class'],
+              'example': remoteContentWins ? remote.example : local['example'],
+              'translation': remoteContentWins
+                  ? remote.translation
+                  : local['translation'],
+              'state': remoteSrsWins ? remote.state : local['state'],
+              'due_at': remoteSrsWins ? remote.dueAtMs : local['due_at'],
+              'interval_days': remoteSrsWins
+                  ? remote.intervalDays
+                  : local['interval_days'],
+              'ease_factor': remoteSrsWins
+                  ? remote.easeFactor
+                  : local['ease_factor'],
+              'review_count': remoteSrsWins
+                  ? remote.reviewCount
+                  : local['review_count'],
+              'created_at': math.min(localCreatedAt, remote.createdAtMs),
+              'updated_at': math.max(localUpdatedAt, remote.updatedAtMs),
+              'deleted_at': winningDeletedAt,
+              'dirty': (remoteContentWins && remoteSrsWins) ? 0 : 1,
+            },
+            where: 'id = ?',
+            whereArgs: [remote.id],
+          );
+
+          if (winningDeletedAt != null) {
+            await txn.delete(
+              'review_logs',
+              where: 'card_id = ?',
+              whereArgs: [remote.id],
+            );
+          }
+        }
+      }
+
+      // 3. Merge review logs (append-only for active cards).
+      final activeCardRows = await txn.query(
+        'cards',
+        columns: ['id'],
+        where: 'deleted_at IS NULL',
+      );
+      final activeCardIds = {
+        for (final row in activeCardRows) row['id']! as String,
+      };
+      final batch = txn.batch();
+      for (final remote in reviewLogs) {
+        final localDeckId = deckIdBySyncId[remote.deckSyncId];
+        if (localDeckId == null || !activeCardIds.contains(remote.cardId)) {
+          continue;
+        }
+        batch.insert('review_logs', {
+          'sync_id': remote.syncId,
+          'card_id': remote.cardId,
+          'deck_id': localDeckId,
+          'rating': remote.rating,
+          'duration_ms': remote.durationMs,
+          'reviewed_at': remote.reviewedAtMs,
+          'dirty': 0,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<PendingSyncBatch> loadDirtyBatch() async {
+    final deckRows = await db.query(
+      'decks',
+      where: 'dirty = 1',
+      orderBy: 'id ASC',
+    );
+    final cardRows = await db.rawQuery('''
+      SELECT c.*, d.sync_id AS deck_sync_id
+      FROM cards c
+      INNER JOIN decks d ON d.id = c.deck_id
+      WHERE c.dirty = 1
+      ORDER BY c.created_at ASC, c.id ASC
+    ''');
+    final logRows = await db.rawQuery('''
+      SELECT r.*, d.sync_id AS deck_sync_id
+      FROM review_logs r
+      INNER JOIN cards c ON c.id = r.card_id
+      INNER JOIN decks d ON d.id = r.deck_id
+      WHERE r.dirty = 1
+        AND c.deleted_at IS NULL
+      ORDER BY r.reviewed_at ASC, r.id ASC
+    ''');
+
+    final decksBySyncId = <String, SyncDeckRecord>{
+      for (final row in deckRows)
+        if (row['sync_id'] is String && (row['sync_id'] as String).isNotEmpty)
+          row['sync_id']! as String: _mapSyncDeck(row),
+    };
+    final cardsById = <String, SyncCardRecord>{
+      for (final row in cardRows)
+        if (row['deck_sync_id'] is String &&
+            (row['deck_sync_id'] as String).isNotEmpty)
+          row['id']! as String: _mapSyncCard(row),
+    };
+    final logs = <SyncReviewLogRecord>[
+      for (final row in logRows)
+        if (row['sync_id'] is String &&
+            row['deck_sync_id'] is String &&
+            (row['sync_id'] as String).isNotEmpty &&
+            (row['deck_sync_id'] as String).isNotEmpty)
+          _mapSyncReviewLog(row),
+    ];
+
+    // Defensively include parent cards for dirty logs so Supabase FKs succeed.
+    final missingCardIds = <String>{
+      for (final log in logs)
+        if (!cardsById.containsKey(log.cardId)) log.cardId,
+    };
+    for (final cardId in missingCardIds) {
+      final rows = await db.rawQuery(
+        '''
+        SELECT c.*, d.sync_id AS deck_sync_id
+        FROM cards c
+        INNER JOIN decks d ON d.id = c.deck_id
+        WHERE c.id = ?
+        LIMIT 1
+        ''',
+        [cardId],
+      );
+      if (rows.isNotEmpty) {
+        final row = rows.first;
+        if (row['deck_sync_id'] is String &&
+            (row['deck_sync_id'] as String).isNotEmpty) {
+          cardsById[cardId] = _mapSyncCard(row);
+        }
+      }
+    }
+
+    // Defensively include parent decks for dirty cards & logs.
+    final missingDeckSyncIds = <String>{
+      for (final card in cardsById.values)
+        if (!decksBySyncId.containsKey(card.deckSyncId)) card.deckSyncId,
+      for (final log in logs)
+        if (!decksBySyncId.containsKey(log.deckSyncId)) log.deckSyncId,
+    };
+    for (final syncId in missingDeckSyncIds) {
+      final rows = await db.query(
+        'decks',
+        where: 'sync_id = ?',
+        whereArgs: [syncId],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        decksBySyncId[syncId] = _mapSyncDeck(rows.first);
+      }
+    }
+
+    final deletedCardIds = <String>[
+      for (final card in cardsById.values)
+        if (card.dirty && card.deletedAtMs != null) card.id,
+    ];
+
+    return PendingSyncBatch(
+      decks: decksBySyncId.values.toList(),
+      cards: cardsById.values.toList(),
+      reviewLogs: logs,
+      deletedCardIds: deletedCardIds,
+    );
+  }
+
+  Future<void> markSynced({
+    required List<SyncDeckRecord> decks,
+    required List<SyncCardRecord> cards,
+    required List<SyncReviewLogRecord> reviewLogs,
+    required String userId,
+    required DateTime syncedAt,
+  }) async {
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final deck in decks) {
+        batch.update(
+          'decks',
+          {'dirty': 0},
+          where: 'sync_id = ? AND updated_at <= ?',
+          whereArgs: [deck.syncId, deck.updatedAtMs],
+        );
+      }
+      for (final card in cards) {
+        batch.update(
+          'cards',
+          {'dirty': 0},
+          where: 'id = ? AND updated_at <= ?',
+          whereArgs: [card.id, card.updatedAtMs],
+        );
+      }
+      for (final log in reviewLogs) {
+        batch.update(
+          'review_logs',
+          {'dirty': 0},
+          where: 'sync_id = ?',
+          whereArgs: [log.syncId],
+        );
+      }
+      batch.insert('sync_state', {
+        'id': 1,
+        'user_id': userId,
+        'last_synced_at': syncedAt.toUtc().millisecondsSinceEpoch,
+        'last_error': null,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await batch.commit(noResult: true);
+    });
+  }
+
+  SyncDeckRecord _mapSyncDeck(Map<String, Object?> row) {
+    return SyncDeckRecord(
+      syncId: row['sync_id']! as String,
+      name: row['name']! as String,
+      slug: row['slug'] as String?,
+      createdAtMs: row['created_at']! as int,
+      updatedAtMs: row['updated_at']! as int,
+      deletedAtMs: row['deleted_at'] as int?,
+      dirty: (row['dirty']! as int) != 0,
+    );
+  }
+
+  SyncCardRecord _mapSyncCard(Map<String, Object?> row) {
+    return SyncCardRecord(
+      id: row['id']! as String,
+      deckSyncId: row['deck_sync_id']! as String,
+      term: row['term']! as String,
+      reading: row['reading']! as String,
+      meaning: row['meaning']! as String,
+      wordClass: row['word_class']! as String,
+      example: row['example']! as String,
+      translation: row['translation']! as String,
+      state: row['state']! as String,
+      dueAtMs: row['due_at'] as int?,
+      intervalDays: row['interval_days']! as int,
+      easeFactor: (row['ease_factor']! as num).toDouble(),
+      reviewCount: row['review_count']! as int,
+      createdAtMs: row['created_at']! as int,
+      updatedAtMs: row['updated_at']! as int,
+      deletedAtMs: row['deleted_at'] as int?,
+      dirty: (row['dirty']! as int) != 0,
+    );
+  }
+
+  SyncReviewLogRecord _mapSyncReviewLog(Map<String, Object?> row) {
+    return SyncReviewLogRecord(
+      syncId: row['sync_id']! as String,
+      cardId: row['card_id']! as String,
+      deckSyncId: row['deck_sync_id']! as String,
+      rating: row['rating']! as int,
+      durationMs: row['duration_ms']! as int,
+      reviewedAtMs: row['reviewed_at']! as int,
+      dirty: (row['dirty']! as int) != 0,
+    );
+  }
+
+  Future<String> _pickUniqueDeckName(
+    Transaction txn,
+    String desiredName, {
+    int? excludeDeckId,
+  }) async {
+    final trimmed = desiredName.trim().isEmpty ? 'Deck' : desiredName.trim();
+    var candidate = trimmed;
+    var suffix = 2;
+    while (true) {
+      final rows = await txn.query(
+        'decks',
+        columns: ['id'],
+        where: excludeDeckId == null ? 'name = ?' : 'name = ? AND id != ?',
+        whereArgs: excludeDeckId == null
+            ? [candidate]
+            : [candidate, excludeDeckId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        return candidate;
+      }
+      candidate = '$trimmed ($suffix)';
+      suffix++;
+    }
+  }
+
+  Future<String?> _resolveSlugForInsert(Transaction txn, String? slug) async {
+    if (slug == null || slug.trim().isEmpty) {
+      return null;
+    }
+    final rows = await txn.query(
+      'decks',
+      columns: ['id'],
+      where: 'slug = ?',
+      whereArgs: [slug],
+      limit: 1,
+    );
+    return rows.isEmpty ? slug : null;
+  }
+
+  Future<String?> _resolveSlugForUpdate(
+    Transaction txn,
+    String? slug, {
+    required int excludeDeckId,
+    String? fallbackSlug,
+  }) async {
+    if (slug == null || slug.trim().isEmpty) {
+      return null;
+    }
+    final rows = await txn.query(
+      'decks',
+      columns: ['id'],
+      where: 'slug = ? AND id != ?',
+      whereArgs: [slug, excludeDeckId],
+      limit: 1,
+    );
+    return rows.isEmpty ? slug : fallbackSlug;
   }
 
   Future<int> _ensureDeckId(Transaction txn, String deckName, int nowMs) async {
     final existing = await txn.query(
       'decks',
-      columns: ['id'],
+      columns: ['id', 'deleted_at'],
       where: 'name = ?',
       whereArgs: [deckName],
       limit: 1,
     );
     if (existing.isNotEmpty) {
-      return existing.first['id']! as int;
+      final id = existing.first['id']! as int;
+      if (existing.first['deleted_at'] != null) {
+        await txn.update(
+          'decks',
+          {'deleted_at': null, 'updated_at': nowMs, 'dirty': 1},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+      return id;
     }
+    final syncId = switch (deckName) {
+      '日常会話' ||
+      'Food & Travel' => AppDatabase.deterministicDeckSyncId(name: deckName),
+      _ => 'deck_${nowMs}_${_nextRandomHex()}',
+    };
     return txn.insert('decks', {
       'name': deckName,
       'slug': null,
+      'sync_id': syncId,
       'created_at': nowMs,
+      'updated_at': nowMs,
+      'deleted_at': null,
+      'dirty': 1,
     });
   }
 

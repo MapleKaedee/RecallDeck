@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -8,6 +10,8 @@ import 'config/supabase_config.dart';
 import 'data/app_database.dart';
 import 'data/auth_session_store.dart';
 import 'data/catalog_api_client.dart';
+import 'data/cloud_sync_models.dart';
+import 'data/cloud_sync_service.dart';
 import 'data/deck_file_service.dart';
 import 'data/deck_package.dart';
 import 'data/recall_repository.dart';
@@ -29,6 +33,8 @@ export 'config/supabase_config.dart';
 export 'data/app_database.dart';
 export 'data/auth_session_store.dart';
 export 'data/catalog_api_client.dart';
+export 'data/cloud_sync_models.dart';
+export 'data/cloud_sync_service.dart';
 export 'data/deck_file_service.dart';
 export 'data/deck_package.dart';
 export 'data/recall_repository.dart';
@@ -68,11 +74,18 @@ Future<void> main() async {
           publishableKey: supabaseConfig.publishableKey,
           sessionStore: sessionStore,
         );
+  final cloudSyncClient = supabaseConfig == null
+      ? null
+      : CloudSyncClient(
+          baseUrl: supabaseConfig.url,
+          publishableKey: supabaseConfig.publishableKey,
+        );
   runApp(
     RecallDeckApp(
       repository: repository,
       catalogApiClient: catalogApiClient,
       authClient: authClient,
+      cloudSyncClient: cloudSyncClient,
       deckFileService: const PlatformDeckFileService(),
     ),
   );
@@ -84,12 +97,14 @@ class RecallDeckApp extends StatelessWidget {
     this.repository,
     this.catalogApiClient,
     this.authClient,
+    this.cloudSyncClient,
     this.deckFileService,
   });
 
   final RecallRepository? repository;
   final CatalogApiClient? catalogApiClient;
   final SupabaseAuthClient? authClient;
+  final CloudSyncClient? cloudSyncClient;
   final DeckFileService? deckFileService;
 
   // This widget is the root of your application.
@@ -108,6 +123,7 @@ class RecallDeckApp extends StatelessWidget {
         repository: repository,
         catalogApiClient: catalogApiClient,
         authClient: authClient,
+        cloudSyncClient: cloudSyncClient,
         deckFileService: deckFileService,
       ),
     );
@@ -125,6 +141,7 @@ class RecallDeckShell extends StatefulWidget {
     this.repository,
     this.catalogApiClient,
     this.authClient,
+    this.cloudSyncClient,
     this.deckFileService,
   });
 
@@ -136,6 +153,7 @@ class RecallDeckShell extends StatefulWidget {
   final RecallRepository? repository;
   final CatalogApiClient? catalogApiClient;
   final SupabaseAuthClient? authClient;
+  final CloudSyncClient? cloudSyncClient;
   final DeckFileService? deckFileService;
 
   @override
@@ -155,13 +173,17 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
 
   AppDestination _destination = AppDestination.decks;
   bool _isCatalogOffline = false;
+  bool _isDemoOffline = false;
   bool _isLoading = false;
+  bool _isSyncing = false;
   List<CatalogDeck> _catalogDecks = const [];
   bool _hasLoadedCatalog = false;
   bool _isCatalogLoading = false;
   String? _catalogErrorMessage;
   Set<String> _downloadingSlugs = <String>{};
   AuthSession? _authSession;
+  late final ValueNotifier<CloudSyncUiState> _syncUiState;
+  late final ValueNotifier<List<Deck>> _decksNotifier;
   late List<Deck> _decks;
   late List<BrowserCard> _browserCards;
   DeckStatistics _allDeckStats = demoAllDeckStatistics;
@@ -172,6 +194,8 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
   void initState() {
     super.initState();
     _decks = List<Deck>.of(widget.decks);
+    _decksNotifier = ValueNotifier<List<Deck>>(_decks);
+    _syncUiState = ValueNotifier<CloudSyncUiState>(CloudSyncUiState.signedOut);
     _browserCards = List<BrowserCard>.of(widget.browserCards);
     if (widget.repository != null) {
       _isLoading = true;
@@ -180,25 +204,168 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     _restoreAuthSession();
   }
 
+  @override
+  void dispose() {
+    _syncUiState.dispose();
+    _decksNotifier.dispose();
+    super.dispose();
+  }
+
   Future<void> _restoreAuthSession() async {
     final authClient = widget.authClient;
     if (authClient == null) {
+      _syncUiState.value = CloudSyncUiState.signedOut;
       return;
     }
     final stored = await authClient.loadStoredSession();
+    final repo = widget.repository;
+    final syncState =
+        (stored != null && repo != null && widget.cloudSyncClient != null)
+        ? await repo.loadSyncState()
+        : null;
     if (!mounted || widget.authClient != authClient) {
       return;
     }
     setState(() {
       _authSession = stored;
     });
+    if (stored == null) {
+      _syncUiState.value = CloudSyncUiState.signedOut;
+      return;
+    }
+    if (repo != null && widget.cloudSyncClient != null && syncState != null) {
+      _syncUiState.value = CloudSyncUiState(
+        phase: syncState.lastSyncedAt != null
+            ? CloudSyncPhase.synced
+            : CloudSyncPhase.idle,
+        lastSyncedAt: syncState.lastSyncedAt,
+        pendingChanges: syncState.pendingChanges,
+        lastError: syncState.lastError,
+      );
+      unawaited(_runCloudSync(silent: true));
+    } else {
+      _syncUiState.value = const CloudSyncUiState(phase: CloudSyncPhase.idle);
+    }
+  }
+
+  Future<void> _refreshPendingSyncCount() async {
+    final repo = widget.repository;
+    if (repo == null ||
+        _authSession == null ||
+        widget.cloudSyncClient == null ||
+        _isSyncing) {
+      return;
+    }
+    final syncState = await repo.loadSyncState();
+    if (!mounted || _authSession == null || _isSyncing) {
+      return;
+    }
+    final current = _syncUiState.value;
+    _syncUiState.value = current.copyWith(
+      lastSyncedAt: current.lastSyncedAt ?? syncState.lastSyncedAt,
+      pendingChanges: syncState.pendingChanges,
+    );
+  }
+
+  Future<void> _runCloudSync({required bool silent}) async {
+    final session = _authSession;
+    final repo = widget.repository;
+    final cloudSyncClient = widget.cloudSyncClient;
+    final authClient = widget.authClient;
+    if (session == null ||
+        repo == null ||
+        cloudSyncClient == null ||
+        authClient == null ||
+        _isSyncing) {
+      return;
+    }
+    _isSyncing = true;
+    _syncUiState.value = _syncUiState.value.copyWith(
+      phase: CloudSyncPhase.syncing,
+      clearLastError: true,
+    );
+    try {
+      final service = CloudSyncService(
+        authClient: authClient,
+        cloudSyncClient: cloudSyncClient,
+        repository: repo,
+      );
+      final result = await service.syncNow(session);
+      if (!mounted) {
+        return;
+      }
+      if (result.session.accessToken != session.accessToken ||
+          result.session.refreshToken != session.refreshToken ||
+          result.session.isAdmin != session.isAdmin) {
+        setState(() {
+          _authSession = result.session;
+        });
+      }
+      await _reloadFromRepository();
+      final syncState = await repo.loadSyncState();
+      if (!mounted) {
+        return;
+      }
+      _syncUiState.value = CloudSyncUiState(
+        phase: CloudSyncPhase.synced,
+        lastSyncedAt: result.syncedAt,
+        pendingChanges: syncState.pendingChanges,
+      );
+    } on CloudSyncOfflineException {
+      if (!mounted) {
+        return;
+      }
+      final syncState = await repo.loadSyncState();
+      if (!mounted) {
+        return;
+      }
+      _syncUiState.value = CloudSyncUiState(
+        phase: CloudSyncPhase.offline,
+        lastSyncedAt: syncState.lastSyncedAt ?? _syncUiState.value.lastSyncedAt,
+        pendingChanges: syncState.pendingChanges,
+      );
+      if (!silent) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              "You're offline. Reviews are saved on this device and "
+              'sync when you reconnect.',
+            ),
+          ),
+        );
+      }
+    } on CloudSyncApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      await repo.saveSyncState(lastError: error.message);
+      final syncState = await repo.loadSyncState();
+      if (!mounted) {
+        return;
+      }
+      _syncUiState.value = CloudSyncUiState(
+        phase: CloudSyncPhase.error,
+        lastSyncedAt: syncState.lastSyncedAt ?? _syncUiState.value.lastSyncedAt,
+        pendingChanges: syncState.pendingChanges,
+        lastError: error.message,
+      );
+      if (!silent) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Sync failed: ${error.message}')),
+        );
+      }
+    } finally {
+      _isSyncing = false;
+    }
   }
 
   @override
   void didUpdateWidget(covariant RecallDeckShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.authClient != oldWidget.authClient) {
+    if (widget.authClient != oldWidget.authClient ||
+        widget.cloudSyncClient != oldWidget.cloudSyncClient) {
       _authSession = null;
+      _syncUiState.value = CloudSyncUiState.signedOut;
       _restoreAuthSession();
     }
     if (widget.catalogApiClient != oldWidget.catalogApiClient) {
@@ -220,6 +387,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       } else {
         _isLoading = false;
         _decks = List<Deck>.of(widget.decks);
+        _decksNotifier.value = _decks;
         _browserCards = List<BrowserCard>.of(widget.browserCards);
         _allDeckStats = demoAllDeckStatistics;
         _statsByDeck = demoDeckStatisticsByName;
@@ -230,6 +398,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     if (widget.repository == null) {
       if (widget.decks != oldWidget.decks) {
         _decks = List<Deck>.of(widget.decks);
+        _decksNotifier.value = _decks;
       }
       if (widget.browserCards != oldWidget.browserCards) {
         _browserCards = List<BrowserCard>.of(widget.browserCards);
@@ -248,6 +417,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     }
     setState(() {
       _decks = snapshot.decks;
+      _decksNotifier.value = snapshot.decks;
       _browserCards = snapshot.browserCards;
       _allDeckStats = snapshot.allDeckStats;
       _statsByDeck = snapshot.statsByDeck;
@@ -257,6 +427,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       );
       _isLoading = false;
     });
+    await _refreshPendingSyncCount();
   }
 
   Future<void> _openNewCardFromHome(BuildContext context) async {
@@ -396,6 +567,9 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         if (repo != null) {
           await repo.importCatalogDeck(catalogDeck, cards: cards);
           await _reloadFromRepository();
+          if (_authSession != null && widget.cloudSyncClient != null) {
+            unawaited(_runCloudSync(silent: true));
+          }
         } else {
           setState(() {
             _decks = [
@@ -413,6 +587,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
                 dueCount: 0,
               ),
             ];
+            _decksNotifier.value = _decks;
             if (cards.isNotEmpty) {
               _browserCards = [...cards, ..._browserCards];
             }
@@ -455,6 +630,9 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     if (repo != null) {
       await repo.importCatalogDeck(catalogDeck);
       await _reloadFromRepository();
+      if (_authSession != null && widget.cloudSyncClient != null) {
+        unawaited(_runCloudSync(silent: true));
+      }
       return;
     }
     setState(() {
@@ -469,6 +647,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
           dueCount: 0,
         ),
       ];
+      _decksNotifier.value = _decks;
       if (catalogDeck.sampleCards.isNotEmpty) {
         _browserCards = [...catalogDeck.sampleCards, ..._browserCards];
       }
@@ -659,6 +838,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
             ),
           ];
         }
+        _decksNotifier.value = _decks;
         _browserCards = [...importedCards, ..._browserCards];
       });
     }
@@ -738,6 +918,8 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       return;
     }
 
+    final hasCloudSync =
+        widget.cloudSyncClient != null && widget.repository != null;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => AccountPage(
@@ -745,14 +927,29 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
           catalogApiClient: catalogApiClient,
           initialSession: _authSession,
           onSessionChanged: (next) {
-            if (mounted) {
-              setState(() => _authSession = next);
+            if (!mounted) {
+              return;
+            }
+            final previousUserId = _authSession?.userId;
+            setState(() => _authSession = next);
+            if (next == null) {
+              _syncUiState.value = CloudSyncUiState.signedOut;
+            } else if (previousUserId != next.userId) {
+              _syncUiState.value = const CloudSyncUiState(
+                phase: CloudSyncPhase.idle,
+              );
+              if (hasCloudSync) {
+                unawaited(_runCloudSync(silent: false));
+              }
             }
           },
           decks: _decks,
           onExportDeckPackage: _exportDeckPackageForUi,
           onCatalogChanged: () => _loadCatalog(force: true),
           initialPublishDeckName: initialPublishDeckName,
+          syncStateListenable: hasCloudSync ? _syncUiState : null,
+          decksListenable: _decksNotifier,
+          onSyncNow: hasCloudSync ? () => _runCloudSync(silent: false) : null,
         ),
       ),
     );
@@ -773,98 +970,165 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         .map((deck) => deck.sourceSlug)
         .whereType<String>()
         .toSet();
+    final hasAuth = widget.authClient != null;
+    final hasCloudSync =
+        hasAuth && widget.cloudSyncClient != null && widget.repository != null;
+    final isSignedIn = _authSession != null;
 
-    final sidebar = RecallDeckSidebar(
-      selected: _destination,
-      dueTodayCount: totalDueToday(_decks),
-      storageStatus: widget.storageStatus,
-      onSelect: (destination) {
-        setState(() {
-          _destination = destination;
-        });
-        if (destination == AppDestination.downloadDecks) {
-          _loadCatalog();
+    return ValueListenableBuilder<CloudSyncUiState>(
+      valueListenable: _syncUiState,
+      builder: (context, syncState, _) {
+        final IconData sidebarIcon;
+        final String sidebarText;
+        final VoidCallback? sidebarOnTapStatus;
+
+        if (!hasAuth) {
+          sidebarIcon = _isDemoOffline
+              ? Icons.cloud_off_outlined
+              : Icons.smartphone_outlined;
+          sidebarText = _isDemoOffline
+              ? 'Offline · saved on device'
+              : widget.storageStatus;
+          sidebarOnTapStatus = null;
+        } else if (!isSignedIn) {
+          sidebarIcon = Icons.smartphone_outlined;
+          sidebarText = 'Offline · local only';
+          sidebarOnTapStatus = () => _openAccountPage(context);
+        } else if (syncState.isSyncing) {
+          sidebarIcon = Icons.sync;
+          sidebarText = 'Syncing...';
+          sidebarOnTapStatus = () => _openAccountPage(context);
+        } else if (syncState.isOffline) {
+          sidebarIcon = Icons.cloud_off_outlined;
+          sidebarText = 'Offline · saved on device';
+          sidebarOnTapStatus = () => _openAccountPage(context);
+        } else if (syncState.lastSyncedAt != null) {
+          sidebarIcon = Icons.cloud_done;
+          sidebarText = formatSyncAgo(syncState.lastSyncedAt!);
+          sidebarOnTapStatus = () => _openAccountPage(context);
+        } else {
+          sidebarIcon = Icons.cloud_done;
+          sidebarText = 'Online · ready to sync';
+          sidebarOnTapStatus = () => _openAccountPage(context);
         }
+
+        final sidebar = RecallDeckSidebar(
+          selected: _destination,
+          dueTodayCount: totalDueToday(_decks),
+          storageStatus: sidebarText,
+          statusIcon: sidebarIcon,
+          onTapStatus: sidebarOnTapStatus,
+          onSelect: (destination) {
+            setState(() {
+              _destination = destination;
+            });
+            if (destination == AppDestination.downloadDecks) {
+              _loadCatalog();
+            }
+          },
+        );
+
+        final bool homeIsOffline = hasAuth
+            ? (!isSignedIn || syncState.isOffline)
+            : _isDemoOffline;
+        final bool homeShowOfflineBanner = hasAuth
+            ? (isSignedIn && syncState.isOffline)
+            : _isDemoOffline;
+
+        final Widget page = switch (_destination) {
+          AppDestination.decks => HomePage(
+            key: const ValueKey(AppDestination.decks),
+            decks: _decks,
+            cards: widget.cards,
+            drawer: sidebar,
+            todaySummary: _todaySummary,
+            isSignedIn: isSignedIn,
+            isOffline: homeIsOffline,
+            isSyncing: syncState.isSyncing,
+            showOfflineBanner: homeShowOfflineBanner,
+            onOpenDeck: (deck) => _openDeckFromHome(context, deck),
+            onOpenDownloadDecks: () {
+              setState(() {
+                _destination = AppDestination.downloadDecks;
+              });
+              _loadCatalog();
+            },
+            onOpenAccount: (hasAuth && widget.catalogApiClient != null)
+                ? () => _openAccountPage(context)
+                : null,
+            onSync: (hasCloudSync && isSignedIn)
+                ? () => _runCloudSync(silent: false)
+                : null,
+            onToggleOffline: !hasAuth
+                ? () => setState(() => _isDemoOffline = !_isDemoOffline)
+                : null,
+            onAddCard: () => _openNewCardFromHome(context),
+            onImportDeck: () => _handleImportDeck(context),
+            onExportDeck: (deck) => _handleExportDeck(context, deck),
+            onPublishDeck:
+                (widget.authClient != null && widget.catalogApiClient != null)
+                ? (deck) => _openAccountPage(
+                    context,
+                    initialPublishDeckName: deck.name,
+                  )
+                : null,
+          ),
+          AppDestination.cardBrowser => CardBrowserPage(
+            key: const ValueKey(AppDestination.cardBrowser),
+            cards: _browserCards,
+            decks: _decks,
+            drawer: sidebar,
+            onCreateCard: _handleCreateCard,
+            onUpdateCard: _handleUpdateCard,
+            onDeleteCards: _handleDeleteCards,
+          ),
+          AppDestination.statistics => StatisticsPage(
+            key: const ValueKey(AppDestination.statistics),
+            decks: _decks,
+            allDeckStats: _allDeckStats,
+            statsByDeck: _statsByDeck,
+            drawer: sidebar,
+          ),
+          AppDestination.downloadDecks =>
+            widget.catalogApiClient != null
+                ? DownloadDecksPage(
+                    key: const ValueKey(AppDestination.downloadDecks),
+                    catalogDecks: _catalogDecks,
+                    levels: _deriveCatalogLevels(_catalogDecks),
+                    downloadedSlugs: downloadedSlugs,
+                    isOffline: _isCatalogOffline,
+                    isLoading: _isCatalogLoading,
+                    errorMessage: _catalogErrorMessage,
+                    downloadingSlugs: _downloadingSlugs,
+                    onRetry: () => _loadCatalog(force: true),
+                    onRefresh: () => _loadCatalog(force: true),
+                    onOpenAccount: widget.authClient != null
+                        ? () => _openAccountPage(context)
+                        : null,
+                    isSignedIn: isSignedIn,
+                    onDownloadDeck: _handleDownloadDeck,
+                    drawer: sidebar,
+                  )
+                : DownloadDecksPage(
+                    key: const ValueKey(AppDestination.downloadDecks),
+                    catalogDecks: widget.catalogDecks,
+                    downloadedSlugs: downloadedSlugs,
+                    isOffline: _isCatalogOffline,
+                    onToggleOffline: () {
+                      setState(() {
+                        _isCatalogOffline = !_isCatalogOffline;
+                      });
+                    },
+                    onDownloadDeck: _handleDownloadDeck,
+                    drawer: sidebar,
+                  ),
+        };
+
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 160),
+          child: page,
+        );
       },
-    );
-
-    final Widget page = switch (_destination) {
-      AppDestination.decks => HomePage(
-        key: const ValueKey(AppDestination.decks),
-        decks: _decks,
-        cards: widget.cards,
-        drawer: sidebar,
-        todaySummary: _todaySummary,
-        onOpenDeck: (deck) => _openDeckFromHome(context, deck),
-        onOpenDownloadDecks: () {
-          setState(() {
-            _destination = AppDestination.downloadDecks;
-          });
-          _loadCatalog();
-        },
-        onAddCard: () => _openNewCardFromHome(context),
-        onImportDeck: () => _handleImportDeck(context),
-        onExportDeck: (deck) => _handleExportDeck(context, deck),
-        onPublishDeck:
-            (widget.authClient != null && widget.catalogApiClient != null)
-            ? (deck) =>
-                  _openAccountPage(context, initialPublishDeckName: deck.name)
-            : null,
-      ),
-      AppDestination.cardBrowser => CardBrowserPage(
-        key: const ValueKey(AppDestination.cardBrowser),
-        cards: _browserCards,
-        decks: _decks,
-        drawer: sidebar,
-        onCreateCard: _handleCreateCard,
-        onUpdateCard: _handleUpdateCard,
-        onDeleteCards: _handleDeleteCards,
-      ),
-      AppDestination.statistics => StatisticsPage(
-        key: const ValueKey(AppDestination.statistics),
-        decks: _decks,
-        allDeckStats: _allDeckStats,
-        statsByDeck: _statsByDeck,
-        drawer: sidebar,
-      ),
-      AppDestination.downloadDecks =>
-        widget.catalogApiClient != null
-            ? DownloadDecksPage(
-                key: const ValueKey(AppDestination.downloadDecks),
-                catalogDecks: _catalogDecks,
-                levels: _deriveCatalogLevels(_catalogDecks),
-                downloadedSlugs: downloadedSlugs,
-                isOffline: _isCatalogOffline,
-                isLoading: _isCatalogLoading,
-                errorMessage: _catalogErrorMessage,
-                downloadingSlugs: _downloadingSlugs,
-                onRetry: () => _loadCatalog(force: true),
-                onRefresh: () => _loadCatalog(force: true),
-                onOpenAccount: widget.authClient != null
-                    ? () => _openAccountPage(context)
-                    : null,
-                isSignedIn: _authSession != null,
-                onDownloadDeck: _handleDownloadDeck,
-                drawer: sidebar,
-              )
-            : DownloadDecksPage(
-                key: const ValueKey(AppDestination.downloadDecks),
-                catalogDecks: widget.catalogDecks,
-                downloadedSlugs: downloadedSlugs,
-                isOffline: _isCatalogOffline,
-                onToggleOffline: () {
-                  setState(() {
-                    _isCatalogOffline = !_isCatalogOffline;
-                  });
-                },
-                onDownloadDeck: _handleDownloadDeck,
-                drawer: sidebar,
-              ),
-    };
-
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 160),
-      child: page,
     );
   }
 }
@@ -894,8 +1158,15 @@ class HomePage extends StatelessWidget {
     this.cards = demoCards,
     this.drawer,
     this.todaySummary = 'Studied 24 cards in 4 min today',
+    this.isSignedIn = false,
+    this.isOffline = false,
+    this.isSyncing = false,
+    this.showOfflineBanner = false,
     this.onOpenDeck,
     this.onOpenDownloadDecks,
+    this.onOpenAccount,
+    this.onSync,
+    this.onToggleOffline,
     this.onAddCard,
     this.onImportDeck,
     this.onExportDeck,
@@ -906,8 +1177,15 @@ class HomePage extends StatelessWidget {
   final List<StudyCard> cards;
   final Widget? drawer;
   final String todaySummary;
+  final bool isSignedIn;
+  final bool isOffline;
+  final bool isSyncing;
+  final bool showOfflineBanner;
   final ValueChanged<Deck>? onOpenDeck;
   final VoidCallback? onOpenDownloadDecks;
+  final VoidCallback? onOpenAccount;
+  final VoidCallback? onSync;
+  final VoidCallback? onToggleOffline;
   final VoidCallback? onAddCard;
   final VoidCallback? onImportDeck;
   final ValueChanged<Deck>? onExportDeck;
@@ -1127,10 +1405,45 @@ class HomePage extends StatelessWidget {
         ),
         actions: [
           IconButton(
-            key: const Key('home_download_button'),
-            icon: const Icon(Icons.download_outlined),
-            tooltip: 'Download decks',
-            onPressed: onOpenDownloadDecks ?? () {},
+            key: const Key('home_sync_button'),
+            icon: isSyncing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : Icon(isOffline ? Icons.cloud_off_outlined : Icons.sync),
+            tooltip: isSyncing
+                ? 'Syncing...'
+                : isSignedIn
+                ? (isOffline ? 'Offline · tap to retry sync' : 'Sync now')
+                : (onToggleOffline != null
+                      ? (isOffline ? 'Offline' : 'Sync')
+                      : 'Offline · tap to sign in'),
+            onPressed: isSyncing
+                ? null
+                : (isSignedIn
+                      ? (onSync ?? onOpenAccount)
+                      : (onToggleOffline ?? onOpenAccount)),
+          ),
+          IconButton(
+            key: const Key('home_account_button'),
+            icon: Icon(isSignedIn ? Icons.person : Icons.person_outline),
+            tooltip: isSignedIn ? 'Account' : 'Sign in',
+            onPressed: () {
+              if (onOpenAccount != null) {
+                onOpenAccount!();
+              } else {
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                  const SnackBar(
+                    content: Text('Cloud account is not configured.'),
+                  ),
+                );
+              }
+            },
           ),
           PopupMenuButton<String>(
             key: const Key('home_more_menu'),
@@ -1138,13 +1451,36 @@ class HomePage extends StatelessWidget {
             tooltip: 'More options',
             color: Colors.white,
             onSelected: (value) {
-              if (value == 'import') {
+              if (value == 'download') {
+                onOpenDownloadDecks?.call();
+              } else if (value == 'import') {
                 onImportDeck?.call();
               } else if (value == 'export') {
                 _showDeckExportPicker(context);
               }
             },
             itemBuilder: (context) => const [
+              PopupMenuItem<String>(
+                value: 'download',
+                key: Key('home_menu_download_decks'),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.download_outlined,
+                      size: 20,
+                      color: Color(0xFF565862),
+                    ),
+                    SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        'Download decks',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               PopupMenuItem<String>(
                 value: 'import',
                 key: Key('home_menu_import_deck'),
@@ -1195,6 +1531,37 @@ class HomePage extends StatelessWidget {
       ),
       body: Column(
         children: [
+          if (showOfflineBanner)
+            Container(
+              key: const Key('offline_notice_banner'),
+              width: double.infinity,
+              constraints: const BoxConstraints(minHeight: 52),
+              color: const Color(0xFFECE9E0),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.cloud_off_outlined,
+                    size: 24,
+                    color: Color(0xFF565862),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      "You're offline. Reviews are saved on this device and "
+                      'sync when you reconnect.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        height: 18 / 12,
+                        color: Color(0xFF1B1C22),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.only(left: 16, right: 12),
             child: SizedBox(

@@ -150,3 +150,18 @@ String formatIntervalDays(int days) {
   }
   return '$days d';
 }
+
+String formatSyncAgo(DateTime syncedAt, {DateTime? now}) {
+  final current = (now ?? DateTime.now()).toUtc();
+  final diff = current.difference(syncedAt.toUtc());
+  if (diff.inSeconds < 60) {
+    return 'Synced just now';
+  }
+  if (diff.inMinutes < 60) {
+    return 'Synced ${diff.inMinutes} min ago';
+  }
+  if (diff.inHours < 24) {
+    return 'Synced ${diff.inHours} hr ago';
+  }
+  return 'Synced ${diff.inDays} d ago';
+}

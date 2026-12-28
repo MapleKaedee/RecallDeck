@@ -79,12 +79,16 @@ class RecallDeckSidebar extends StatelessWidget {
     required this.onSelect,
     required this.dueTodayCount,
     this.storageStatus = 'Stored locally · Offline ready',
+    this.statusIcon = Icons.smartphone_outlined,
+    this.onTapStatus,
   });
 
   final AppDestination selected;
   final ValueChanged<AppDestination> onSelect;
   final int dueTodayCount;
   final String storageStatus;
+  final IconData statusIcon;
+  final VoidCallback? onTapStatus;
 
   void _handleTap(BuildContext context, AppDestination destination) {
     Navigator.pop(context);
@@ -200,30 +204,41 @@ class RecallDeckSidebar extends StatelessWidget {
           Container(height: 1, color: const Color(0xFFDCD8CC)),
           SafeArea(
             top: false,
-            child: SizedBox(
-              height: 51,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.smartphone_outlined,
-                      size: 24,
-                      color: Color(0xFF565862),
-                    ),
-                    const SizedBox(width: 32),
-                    Expanded(
-                      child: Text(
-                        storageStatus,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w400,
-                          height: 18 / 13,
-                          color: Color(0xFF565862),
+            child: InkWell(
+              key: const Key('sidebar_sync_status'),
+              onTap: onTapStatus == null
+                  ? null
+                  : () {
+                      Navigator.pop(context);
+                      onTapStatus!();
+                    },
+              child: SizedBox(
+                height: 51,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Icon(
+                        statusIcon,
+                        size: 24,
+                        color: const Color(0xFF565862),
+                      ),
+                      const SizedBox(width: 32),
+                      Expanded(
+                        child: Text(
+                          storageStatus,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w400,
+                            height: 18 / 13,
+                            color: Color(0xFF565862),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

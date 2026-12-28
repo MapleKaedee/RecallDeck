@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'data/auth_session_store.dart';
 import 'data/catalog_api_client.dart';
+import 'data/cloud_sync_models.dart';
 import 'data/deck_package.dart';
 import 'data/supabase_auth_client.dart';
+import 'formatters.dart';
 import 'models.dart';
 import 'moderation_queue_page.dart';
 import 'my_submissions_page.dart';
@@ -21,6 +24,9 @@ class AccountPage extends StatefulWidget {
     required this.onExportDeckPackage,
     required this.onCatalogChanged,
     this.initialPublishDeckName,
+    this.syncStateListenable,
+    this.decksListenable,
+    this.onSyncNow,
   });
 
   final SupabaseAuthClient authClient;
@@ -31,6 +37,9 @@ class AccountPage extends StatefulWidget {
   final Future<DeckPackage> Function(String deckName) onExportDeckPackage;
   final Future<void> Function() onCatalogChanged;
   final String? initialPublishDeckName;
+  final ValueListenable<CloudSyncUiState>? syncStateListenable;
+  final ValueListenable<List<Deck>>? decksListenable;
+  final Future<void> Function()? onSyncNow;
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -236,7 +245,7 @@ class _AccountPageState extends State<AccountPage> {
           catalogApiClient: widget.catalogApiClient,
           session: current,
           onSessionUpdated: _updateSession,
-          decks: widget.decks,
+          decks: widget.decksListenable?.value ?? widget.decks,
           onExportDeckPackage: widget.onExportDeckPackage,
           initialDeckName: initialDeckName,
         ),
@@ -338,8 +347,8 @@ class _AccountPageState extends State<AccountPage> {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Sign in only to publish decks or moderate. Studying and '
-            'downloading stay offline without login.',
+            'Sign in to sync your decks and study progress across devices, '
+            'or to publish decks to the community catalog.',
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w400,
@@ -516,7 +525,7 @@ class _AccountPageState extends State<AccountPage> {
           ),
           const SizedBox(height: 16),
           const Text(
-            'Studying offline works without an account.',
+            'Offline mode works anytime without an account.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: Color(0xFF6C6E78)),
           ),
@@ -621,6 +630,34 @@ class _AccountPageState extends State<AccountPage> {
               ],
             ),
           ),
+          if (widget.syncStateListenable != null ||
+              widget.onSyncNow != null) ...[
+            const SizedBox(height: 20),
+            Container(
+              key: const Key('account_cloud_sync_section'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'CLOUD SYNC',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.44,
+                      color: Color(0xFF565862),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _CloudSyncCard(
+                    syncStateListenable: widget.syncStateListenable,
+                    decksListenable: widget.decksListenable,
+                    fallbackDecks: widget.decks,
+                    onSyncNow: widget.onSyncNow,
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           const Text(
             'CREATOR',
@@ -736,6 +773,242 @@ class _AccountPageState extends State<AccountPage> {
               'Sign out',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CloudSyncCard extends StatelessWidget {
+  const _CloudSyncCard({
+    required this.syncStateListenable,
+    required this.decksListenable,
+    required this.fallbackDecks,
+    required this.onSyncNow,
+  });
+
+  final ValueListenable<CloudSyncUiState>? syncStateListenable;
+  final ValueListenable<List<Deck>>? decksListenable;
+  final List<Deck> fallbackDecks;
+  final Future<void> Function()? onSyncNow;
+
+  @override
+  Widget build(BuildContext context) {
+    final stateListenable = syncStateListenable;
+    if (stateListenable == null) {
+      return _buildWithState(
+        const CloudSyncUiState(phase: CloudSyncPhase.idle),
+      );
+    }
+    return ValueListenableBuilder<CloudSyncUiState>(
+      valueListenable: stateListenable,
+      builder: (context, state, _) => _buildWithState(state),
+    );
+  }
+
+  Widget _buildWithState(CloudSyncUiState state) {
+    final decksSource = decksListenable;
+    if (decksSource == null) {
+      return _buildCard(state, fallbackDecks);
+    }
+    return ValueListenableBuilder<List<Deck>>(
+      valueListenable: decksSource,
+      builder: (context, decks, _) => _buildCard(state, decks),
+    );
+  }
+
+  Widget _buildCard(CloudSyncUiState state, List<Deck> decks) {
+    final backupSummary =
+        '${deckSummary(decks.length, totalCardsCount(decks))} backed up';
+    final (
+      IconData icon,
+      Color iconColor,
+      String title,
+      String subtitle,
+      String pillLabel,
+      Color pillBg,
+      Color pillFg,
+    ) = switch (state.phase) {
+      CloudSyncPhase.syncing => (
+        Icons.sync,
+        const Color(0xFF1E50A2),
+        'Syncing...',
+        backupSummary,
+        'Syncing changes',
+        const Color(0xFFDDE5F3),
+        const Color(0xFF1E50A2),
+      ),
+      CloudSyncPhase.offline => (
+        Icons.cloud_off_outlined,
+        const Color(0xFF565862),
+        'Offline · saved on device',
+        backupSummary,
+        state.pendingChanges > 0
+            ? '${state.pendingChanges} pending'
+            : 'Waiting to connect',
+        const Color(0xFFECE9E0),
+        const Color(0xFF565862),
+      ),
+      CloudSyncPhase.error => (
+        Icons.error_outline,
+        const Color(0xFFBE3119),
+        'Sync failed',
+        (state.lastError != null && state.lastError!.trim().isNotEmpty)
+            ? state.lastError!
+            : backupSummary,
+        'Retry needed',
+        const Color(0xFFFDF2F0),
+        const Color(0xFFBE3119),
+      ),
+      CloudSyncPhase.synced when state.lastSyncedAt != null => (
+        Icons.cloud_done,
+        const Color(0xFF00763F),
+        'Online · ${formatSyncAgo(state.lastSyncedAt!)}',
+        backupSummary,
+        state.pendingChanges > 0
+            ? '${state.pendingChanges} pending'
+            : 'All changes synced',
+        state.pendingChanges > 0
+            ? const Color(0xFFF5E6C8)
+            : const Color(0xFFE8F5EE),
+        state.pendingChanges > 0
+            ? const Color(0xFF8A5300)
+            : const Color(0xFF00763F),
+      ),
+      _ => (
+        Icons.cloud_done,
+        const Color(0xFF00763F),
+        'Online · ready to sync',
+        backupSummary,
+        state.pendingChanges > 0
+            ? '${state.pendingChanges} pending'
+            : 'Ready to sync',
+        state.pendingChanges > 0
+            ? const Color(0xFFF5E6C8)
+            : const Color(0xFFDDE5F3),
+        state.pendingChanges > 0
+            ? const Color(0xFF8A5300)
+            : const Color(0xFF1E50A2),
+      ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFDCD8CC)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 24, color: iconColor),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      key: const Key('account_sync_status_title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF1B1C22),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      key: const Key('account_sync_backup_summary'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF565862),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Container(
+                  key: const Key('account_sync_pill'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: pillBg,
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: pillFg,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          pillLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: pillFg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                key: const Key('account_sync_now_button'),
+                onPressed: (state.isSyncing || onSyncNow == null)
+                    ? null
+                    : () => onSyncNow!(),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF1E50A2),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 34),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: Text(
+                  state.isSyncing ? 'Syncing...' : 'Sync now',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

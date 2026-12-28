@@ -37,21 +37,26 @@ void main() {
     expect(filterCatalogDecks(demoCatalogDecks, query: 'zzzz'), isEmpty);
   });
 
-  testWidgets('HomePage shows download button and opens 13 Download Decks', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(const RecallDeckApp());
+  testWidgets(
+    'HomePage shows sync, account, and more menu opening 13 Download Decks',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const RecallDeckApp());
 
-    expect(find.byIcon(Icons.download_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.sync), findsNothing);
-    expect(find.textContaining("You're offline"), findsNothing);
+      expect(find.byKey(const Key('home_sync_button')), findsOneWidget);
+      expect(find.byKey(const Key('home_account_button')), findsOneWidget);
+      expect(find.byKey(const Key('home_more_menu')), findsOneWidget);
+      expect(find.byIcon(Icons.sync), findsOneWidget);
+      expect(find.textContaining("You're offline"), findsNothing);
 
-    await tester.tap(find.byKey(const Key('home_download_button')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_more_menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_menu_download_decks')));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Download decks'), findsOneWidget);
-    expect(find.text('6 decks available'), findsOneWidget);
-  });
+      expect(find.text('Download decks'), findsOneWidget);
+      expect(find.text('6 decks available'), findsOneWidget);
+    },
+  );
 
   testWidgets('13 Download Decks searches and filters by level chip', (
     WidgetTester tester,
@@ -96,7 +101,9 @@ void main() {
     (WidgetTester tester) async {
       await tester.pumpWidget(const RecallDeckApp());
 
-      await tester.tap(find.byKey(const Key('home_download_button')));
+      await tester.tap(find.byKey(const Key('home_more_menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_menu_download_decks')));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('catalog_download_jlpt-n3-vocab')));
@@ -134,7 +141,9 @@ void main() {
   ) async {
     await tester.pumpWidget(const RecallDeckApp());
 
-    await tester.tap(find.byKey(const Key('home_download_button')));
+    await tester.tap(find.byKey(const Key('home_more_menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home_menu_download_decks')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('download_offline_toggle')));

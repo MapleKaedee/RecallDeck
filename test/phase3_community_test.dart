@@ -503,7 +503,9 @@ void main() {
           () => find.text('5 decks · 11 cards').evaluate().isNotEmpty,
         );
 
-        await tester.tap(find.byKey(const Key('home_download_button')));
+        await tester.tap(find.byKey(const Key('home_more_menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_menu_download_decks')));
         await pumpUntil(
           tester,
           () => find.text('1 deck available').evaluate().isNotEmpty,
@@ -700,7 +702,9 @@ void main() {
           () => find.text('5 decks · 11 cards').evaluate().isNotEmpty,
         );
 
-        await tester.tap(find.byKey(const Key('home_download_button')));
+        await tester.tap(find.byKey(const Key('home_more_menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_menu_download_decks')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('download_account_button')));
         await tester.pumpAndSettle();
