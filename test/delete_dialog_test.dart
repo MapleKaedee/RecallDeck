@@ -157,4 +157,65 @@ void main() {
 
     expect(find.byType(DeleteCardDialog), findsNothing);
   });
+
+  test('deleteDeckDialogTitle and deleteDeckDialogBody handle 0, 1, and plural cards', () {
+    expect(deleteDeckDialogTitle('JLPT N5'), 'Delete "JLPT N5"?');
+    expect(
+      deleteDeckDialogBody(0),
+      "This deck will be deleted. You can't undo this.",
+    );
+    expect(
+      deleteDeckDialogBody(1),
+      "1 card and its review history will be deleted too. You can't undo this.",
+    );
+    expect(
+      deleteDeckDialogBody(1200),
+      "1,200 cards and their review history will be deleted too. You can't undo this.",
+    );
+  });
+
+  testWidgets('showDeleteDeckDialog returns false on cancel and true on delete', (
+    WidgetTester tester,
+  ) async {
+    bool? lastResult;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () async {
+                lastResult = await showDeleteDeckDialog(
+                  context,
+                  deckName: 'JLPT N5',
+                  cardCount: 5,
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete "JLPT N5"?'), findsOneWidget);
+    expect(
+      find.text(
+        "5 cards and their review history will be deleted too. You can't undo this.",
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('delete_deck_dialog_cancel')));
+    await tester.pumpAndSettle();
+    expect(lastResult, isFalse);
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('delete_deck_dialog_confirm')));
+    await tester.pumpAndSettle();
+    expect(lastResult, isTrue);
+  });
 }

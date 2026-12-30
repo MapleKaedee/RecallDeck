@@ -195,10 +195,15 @@ void main() {
     expect(find.text('学校'), findsOneWidget);
   });
 
-  testWidgets('HomePage FAB opens New card and persists to Card Browser', (
+  testWidgets('Card Browser FAB opens New card and persists new card', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(const RecallDeckApp());
+
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sidebar_item_card_browser')));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
@@ -209,11 +214,6 @@ void main() {
     await tester.enterText(find.byKey(const Key('card_field_reading')), 'いぬ');
     await tester.enterText(find.byKey(const Key('card_field_meaning')), 'dog');
     await tester.tap(find.byKey(const Key('card_editor_save')));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byIcon(Icons.menu));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('sidebar_item_card_browser')));
     await tester.pumpAndSettle();
 
     expect(find.text('12 cards'), findsOneWidget);

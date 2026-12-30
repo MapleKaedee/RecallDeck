@@ -596,6 +596,15 @@ void main() {
       expect(mergedA.reviewCount, 17);
       expect(mergedB.reviewCount, 17);
 
+      // Deleting a deck on Device A propagates the tombstone to Device B.
+      clockA = baseTime.add(const Duration(days: 2, hours: 2));
+      await repoA.deleteDeck('Custom Deck A');
+      await serviceA.syncNow(sessionA);
+      await serviceB.syncNow(sessionB);
+      snapB = await repoB.loadSnapshot();
+      expect(snapB.decks.any((d) => d.name == 'Custom Deck A'), isFalse);
+      expect(snapB.browserCards.any((c) => c.id == 'custom_a1'), isFalse);
+
       // Switching Device A to user-2 clears user-1's local data without leaking to user-2.
       final sessionUser2 = await authA.signIn(
         email: 'user2@example.com',

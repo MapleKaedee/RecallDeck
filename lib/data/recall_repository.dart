@@ -534,6 +534,57 @@ class RecallRepository {
     }).toList();
   }
 
+  Future<Deck> createDeck(String deckName) async {
+    final trimmed = deckName.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('Deck name cannot be empty.');
+    }
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'decks',
+        columns: ['id', 'deleted_at'],
+        where: 'LOWER(name) = LOWER(?)',
+        whereArgs: [trimmed],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final deletedAt = existing.first['deleted_at'] as int?;
+        if (deletedAt == null) {
+          throw StateError('A deck named "$trimmed" already exists.');
+        }
+        await txn.update(
+          'decks',
+          {
+            'name': trimmed,
+            'deleted_at': null,
+            'updated_at': nowMs,
+            'dirty': 1,
+          },
+          where: 'id = ?',
+          whereArgs: [existing.first['id']! as int],
+        );
+        return;
+      }
+      await txn.insert('decks', {
+        'name': trimmed,
+        'slug': null,
+        'sync_id': 'deck_${nowMs}_${_nextRandomHex()}',
+        'created_at': nowMs,
+        'updated_at': nowMs,
+        'deleted_at': null,
+        'dirty': 1,
+      });
+    });
+    return Deck(
+      name: trimmed,
+      cardCount: 0,
+      newCount: 0,
+      learnCount: 0,
+      dueCount: 0,
+    );
+  }
+
   Future<BrowserCard> createCard(BrowserCard card) async {
     final nowMs = _clock().millisecondsSinceEpoch;
     await db.transaction((txn) async {
@@ -610,6 +661,36 @@ class RecallRepository {
         batch.delete('review_logs', where: 'card_id = ?', whereArgs: [id]);
       }
       await batch.commit(noResult: true);
+    });
+  }
+
+  Future<void> deleteDeck(String deckName) async {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'decks',
+        columns: ['id'],
+        where: 'name = ? AND deleted_at IS NULL',
+        whereArgs: [deckName],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        return;
+      }
+      final deckId = rows.first['id']! as int;
+      await txn.update(
+        'decks',
+        {'deleted_at': nowMs, 'updated_at': nowMs, 'dirty': 1},
+        where: 'id = ?',
+        whereArgs: [deckId],
+      );
+      await txn.update(
+        'cards',
+        {'deleted_at': nowMs, 'updated_at': nowMs, 'dirty': 1},
+        where: 'deck_id = ? AND deleted_at IS NULL',
+        whereArgs: [deckId],
+      );
+      await txn.delete('review_logs', where: 'deck_id = ?', whereArgs: [deckId]);
     });
   }
 

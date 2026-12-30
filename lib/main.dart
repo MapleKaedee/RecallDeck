@@ -7,6 +7,7 @@ import 'account_page.dart';
 import 'card_browser_page.dart';
 import 'card_editor_page.dart';
 import 'config/supabase_config.dart';
+import 'create_deck_dialog.dart';
 import 'data/app_database.dart';
 import 'data/app_updater.dart';
 import 'data/auth_session_store.dart';
@@ -18,6 +19,7 @@ import 'data/deck_package.dart';
 import 'data/recall_repository.dart';
 import 'data/srs_scheduler.dart';
 import 'data/supabase_auth_client.dart';
+import 'delete_dialog.dart';
 import 'demo_data.dart';
 import 'download_decks_page.dart';
 import 'formatters.dart';
@@ -32,6 +34,7 @@ export 'account_page.dart';
 export 'card_browser_page.dart';
 export 'card_editor_page.dart';
 export 'config/supabase_config.dart';
+export 'create_deck_dialog.dart';
 export 'data/app_database.dart';
 export 'data/app_updater.dart';
 export 'data/auth_session_store.dart';
@@ -590,9 +593,62 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     await _refreshPendingSyncCount();
   }
 
-  Future<void> _openNewCardFromHome(BuildContext context) async {
+  Future<void> _handleCreateDeck(BuildContext context) async {
+    final deckName = await showCreateDeckDialog(
+      context,
+      existingDeckNames: _decks.map((deck) => deck.name).toList(),
+    );
+    if (deckName == null || !mounted) {
+      return;
+    }
+    final repo = widget.repository;
+    if (repo != null) {
+      try {
+        await repo.createDeck(deckName);
+      } catch (error) {
+        if (!mounted) {
+          return;
+        }
+        ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+          SnackBar(content: Text('Unable to create deck: $error')),
+        );
+        return;
+      }
+      await _reloadFromRepository();
+      if (_authSession != null && widget.cloudSyncClient != null) {
+        unawaited(_runCloudSync(silent: true));
+      }
+    } else {
+      setState(() {
+        _decks = [
+          ..._decks,
+          Deck(
+            name: deckName,
+            cardCount: 0,
+            newCount: 0,
+            learnCount: 0,
+            dueCount: 0,
+          ),
+        ];
+        _decksNotifier.value = _decks;
+      });
+    }
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+      SnackBar(content: Text('Created deck "$deckName"')),
+    );
+  }
+
+  Future<void> _handleAddCardToDeck(BuildContext context, Deck deck) async {
     final result = await Navigator.of(context).push<CardEditorResult>(
-      MaterialPageRoute(builder: (context) => CardEditorPage(decks: _decks)),
+      MaterialPageRoute(
+        builder: (context) => CardEditorPage(
+          decks: _decks,
+          initialDeckName: deck.name,
+        ),
+      ),
     );
     if (!mounted || result is! CardEditorSaved) {
       return;
@@ -601,10 +657,30 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     if (repo != null) {
       await repo.createCard(result.card);
       await _reloadFromRepository();
+      if (_authSession != null && widget.cloudSyncClient != null) {
+        unawaited(_runCloudSync(silent: true));
+      }
     } else {
       setState(() {
         _browserCards = [result.card, ..._browserCards];
-        if (!_decks.any((deck) => deck.name == result.card.deckName)) {
+        final index = _decks.indexWhere((d) => d.name == result.card.deckName);
+        if (index >= 0) {
+          final existing = _decks[index];
+          _decks = [
+            for (var i = 0; i < _decks.length; i++)
+              if (i == index)
+                Deck(
+                  name: existing.name,
+                  cardCount: existing.cardCount + 1,
+                  newCount: existing.newCount + 1,
+                  learnCount: existing.learnCount,
+                  dueCount: existing.dueCount,
+                  sourceSlug: existing.sourceSlug,
+                )
+              else
+                _decks[i],
+          ];
+        } else {
           _decks = [
             ..._decks,
             Deck(
@@ -615,10 +691,43 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
               dueCount: 0,
             ),
           ];
-          _decksNotifier.value = _decks;
         }
+        _decksNotifier.value = _decks;
       });
     }
+  }
+
+  Future<void> _handleDeleteDeck(BuildContext context, Deck deck) async {
+    final confirmed = await showDeleteDeckDialog(
+      context,
+      deckName: deck.name,
+      cardCount: deck.cardCount,
+    );
+    if (!mounted || !confirmed) {
+      return;
+    }
+    final repo = widget.repository;
+    if (repo != null) {
+      await repo.deleteDeck(deck.name);
+      await _reloadFromRepository();
+      if (_authSession != null && widget.cloudSyncClient != null) {
+        unawaited(_runCloudSync(silent: true));
+      }
+    } else {
+      setState(() {
+        _decks = _decks.where((d) => d.name != deck.name).toList();
+        _decksNotifier.value = _decks;
+        _browserCards = _browserCards
+            .where((card) => card.deckName != deck.name)
+            .toList();
+      });
+    }
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+      SnackBar(content: Text('Deleted deck "${deck.name}"')),
+    );
   }
 
   Future<void> _openDeckFromHome(BuildContext context, Deck deck) async {
@@ -1255,7 +1364,9 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
             onToggleOffline: !hasAuth
                 ? () => setState(() => _isDemoOffline = !_isDemoOffline)
                 : null,
-            onAddCard: () => _openNewCardFromHome(context),
+            onCreateDeck: () => _handleCreateDeck(context),
+            onAddCardToDeck: (deck) => _handleAddCardToDeck(context, deck),
+            onDeleteDeck: (deck) => _handleDeleteDeck(context, deck),
             onImportDeck: () => _handleImportDeck(context),
             onExportDeck: (deck) => _handleExportDeck(context, deck),
             onPublishDeck:
@@ -1365,6 +1476,9 @@ class HomePage extends StatelessWidget {
     this.onSync,
     this.onToggleOffline,
     this.onAddCard,
+    this.onCreateDeck,
+    this.onAddCardToDeck,
+    this.onDeleteDeck,
     this.onImportDeck,
     this.onExportDeck,
     this.onPublishDeck,
@@ -1388,9 +1502,81 @@ class HomePage extends StatelessWidget {
   final VoidCallback? onSync;
   final VoidCallback? onToggleOffline;
   final VoidCallback? onAddCard;
+  final VoidCallback? onCreateDeck;
+  final ValueChanged<Deck>? onAddCardToDeck;
+  final ValueChanged<Deck>? onDeleteDeck;
   final VoidCallback? onImportDeck;
   final ValueChanged<Deck>? onExportDeck;
   final ValueChanged<Deck>? onPublishDeck;
+
+  void _showAddOptionsSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          key: const Key('home_fab_actions_sheet'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Text(
+                'Add deck',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1B1C22),
+                ),
+              ),
+            ),
+            ListTile(
+              key: const Key('home_fab_create_deck'),
+              leading: const Icon(
+                Icons.create_new_folder_outlined,
+                color: Color(0xFF1E50A2),
+              ),
+              title: const Text(
+                'Create deck',
+                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
+              ),
+              subtitle: const Text(
+                'Start a new empty deck',
+                style: TextStyle(fontSize: 12, color: Color(0xFF565862)),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                onCreateDeck?.call();
+              },
+            ),
+            ListTile(
+              key: const Key('home_fab_download_deck'),
+              leading: const Icon(
+                Icons.download_outlined,
+                color: Color(0xFF1E50A2),
+              ),
+              title: const Text(
+                'Download deck',
+                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
+              ),
+              subtitle: const Text(
+                'Browse decks from the catalog',
+                style: TextStyle(fontSize: 12, color: Color(0xFF565862)),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                onOpenDownloadDecks?.call();
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
 
   void _showDeckExportPicker(BuildContext context) {
     showModalBottomSheet<void>(
@@ -1466,101 +1652,97 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  void _showDeckActionsSheet(BuildContext context, Deck deck) {
-    showModalBottomSheet<void>(
+  void _showDeckActionsDialog(BuildContext context, Deck deck) {
+    showDialog<void>(
       context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
+      barrierDismissible: true,
+      barrierColor: const Color(0x66000000),
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 24,
+        shadowColor: Colors.black.withValues(alpha: 0.25),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: SingleChildScrollView(
+            child: Column(
+              key: const Key('deck_actions_dialog'),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+                  child: Text(
                     deck.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w500,
+                      height: 26 / 20,
                       color: Color(0xFF1B1C22),
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    cardCountLabel(deck.cardCount),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF565862),
+                ),
+                InkWell(
+                  key: const Key('deck_action_add_card'),
+                  onTap: () {
+                    Navigator.pop(dialogContext);
+                    onAddCardToDeck?.call(deck);
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    child: Text(
+                      'Add card',
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 20 / 15,
+                        color: Color(0xFF1B1C22),
+                      ),
                     ),
                   ),
-                ],
-              ),
-            ),
-            ListTile(
-              key: const Key('deck_action_study'),
-              leading: const Icon(
-                Icons.play_arrow_outlined,
-                color: Color(0xFF1E50A2),
-              ),
-              title: const Text(
-                'Study deck',
-                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
-              ),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                if (onOpenDeck != null) {
-                  onOpenDeck!(deck);
-                } else {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => StudyPage(deck: deck, cards: cards),
+                ),
+                InkWell(
+                  key: const Key('deck_action_export'),
+                  onTap: () {
+                    Navigator.pop(dialogContext);
+                    onExportDeck?.call(deck);
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    child: Text(
+                      'Export deck',
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 20 / 15,
+                        color: Color(0xFF1B1C22),
+                      ),
                     ),
-                  );
-                }
-              },
-            ),
-            ListTile(
-              key: const Key('deck_action_export'),
-              leading: const Icon(
-                Icons.ios_share_outlined,
-                color: Color(0xFF1E50A2),
-              ),
-              title: const Text(
-                'Export deck (.rdeck)',
-                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
-              ),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                onExportDeck?.call(deck);
-              },
-            ),
-            if (onPublishDeck != null)
-              ListTile(
-                key: const Key('deck_action_publish'),
-                leading: const Icon(
-                  Icons.upload_outlined,
-                  color: Color(0xFF1E50A2),
+                  ),
                 ),
-                title: const Text(
-                  'Publish to catalog',
-                  style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
+                InkWell(
+                  key: const Key('deck_action_delete'),
+                  onTap: () {
+                    Navigator.pop(dialogContext);
+                    onDeleteDeck?.call(deck);
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    child: Text(
+                      'Delete deck',
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 20 / 15,
+                        color: Color(0xFFBE3119),
+                      ),
+                    ),
+                  ),
                 ),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  onPublishDeck!(deck);
-                },
-              ),
-            const SizedBox(height: 8),
-          ],
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1904,7 +2086,7 @@ class HomePage extends StatelessWidget {
                         onTap: onOpenDeck == null
                             ? null
                             : () => onOpenDeck!(deck),
-                        onLongPress: () => _showDeckActionsSheet(context, deck),
+                        onLongPress: () => _showDeckActionsDialog(context, deck),
                       );
                     },
                   ),
@@ -1912,8 +2094,9 @@ class HomePage extends StatelessWidget {
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: onAddCard ?? () {},
-        backgroundColor: Color(0xFF1E50A2),
+        key: const Key('home_fab'),
+        onPressed: () => _showAddOptionsSheet(context),
+        backgroundColor: const Color(0xFF1E50A2),
         foregroundColor: Colors.white,
         child: const Icon(Icons.add),
       ),
@@ -1982,7 +2165,7 @@ class _EmptyDecksBody extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 260),
               child: const Text(
                 'Download decks from the catalog, import a .rdeck file, '
-                'or tap + to add your first card.',
+                'or tap + to create a new deck.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,

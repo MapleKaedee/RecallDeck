@@ -227,7 +227,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('sidebar_item_decks')));
+    await tester.tap(find.byKey(const Key('sidebar_item_card_browser')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(FloatingActionButton));
@@ -238,7 +238,7 @@ void main() {
     await tester.tap(find.byKey(const Key('card_editor_save')));
     await pumpUntil(
       tester,
-      () => find.text('6 decks · 15 cards').evaluate().isNotEmpty,
+      () => find.text('15 cards').evaluate().isNotEmpty,
     );
 
     // Mount a brand-new widget tree backed by the same SQLite database.
@@ -334,14 +334,123 @@ void main() {
     },
   );
 
+  test(
+    'createDeck persists empty deck and rejects empty or duplicate names',
+    () async {
+      final created = await repo.createDeck('  JLPT N2 Grammar  ');
+      expect(created.name, 'JLPT N2 Grammar');
+      expect(created.cardCount, 0);
+
+      final snapshot = await repo.loadSnapshot();
+      expect(snapshot.decks.length, 1);
+      expect(snapshot.decks.first.name, 'JLPT N2 Grammar');
+      expect(snapshot.decks.first.cardCount, 0);
+
+      await expectLater(
+        repo.createDeck('   '),
+        throwsA(isA<ArgumentError>()),
+      );
+      await expectLater(
+        repo.createDeck('jlpt n2 grammar'),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
   testWidgets(
-    'RecallDeckApp FAB on empty DB creates card in Default deck',
+    'RecallDeckApp Home FAB shows Create deck and Download deck options and persists created deck',
     (WidgetTester tester) async {
       await tester.pumpWidget(RecallDeckApp(repository: repo));
       await pumpUntil(
         tester,
-        () => find.byKey(const Key('home_empty_decks_state')).evaluate().isNotEmpty,
+        () => find
+            .byKey(const Key('home_empty_decks_state'))
+            .evaluate()
+            .isNotEmpty,
       );
+
+      await tester.tap(find.byKey(const Key('home_fab')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('home_fab_actions_sheet')), findsOneWidget);
+      expect(find.byKey(const Key('home_fab_create_deck')), findsOneWidget);
+      expect(find.byKey(const Key('home_fab_download_deck')), findsOneWidget);
+      expect(find.text('New card'), findsNothing);
+      expect(find.text('Create card'), findsNothing);
+
+      // Create a new empty deck.
+      await tester.tap(find.byKey(const Key('home_fab_create_deck')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('create_deck_name_field')),
+        'JLPT N2 Grammar',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('create_deck_dialog_confirm')));
+      await pumpUntil(
+        tester,
+        () => find.text('1 deck · 0 cards').evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('home_empty_decks_state')), findsNothing);
+      expect(find.text('JLPT N2 Grammar'), findsOneWidget);
+
+      // Remount to verify persistence in SQLite.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(RecallDeckApp(repository: repo));
+      await pumpUntil(
+        tester,
+        () => find.text('1 deck · 0 cards').evaluate().isNotEmpty,
+      );
+      expect(find.text('JLPT N2 Grammar'), findsOneWidget);
+
+      // Duplicate deck name (case-insensitive) shows inline error and disables confirm.
+      await tester.tap(find.byKey(const Key('home_fab')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_fab_create_deck')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('create_deck_name_field')),
+        'jlpt n2 grammar',
+      );
+      await tester.pump();
+      expect(
+        find.text('A deck with this name already exists.'),
+        findsOneWidget,
+      );
+      final confirmButton = tester.widget<TextButton>(
+        find.byKey(const Key('create_deck_dialog_confirm')),
+      );
+      expect(confirmButton.onPressed, isNull);
+      await tester.tap(find.byKey(const Key('create_deck_dialog_cancel')));
+      await tester.pumpAndSettle();
+
+      // Download deck option navigates to Download decks page.
+      await tester.tap(find.byKey(const Key('home_fab')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_fab_download_deck')));
+      await tester.pumpAndSettle();
+      expect(find.text('Download decks'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'CardBrowserPage FAB on empty DB still creates card in Default deck',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(RecallDeckApp(repository: repo));
+      await pumpUntil(
+        tester,
+        () => find
+            .byKey(const Key('home_empty_decks_state'))
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sidebar_item_card_browser')));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
@@ -354,12 +463,160 @@ void main() {
       await tester.tap(find.byKey(const Key('card_editor_save')));
       await pumpUntil(
         tester,
+        () => find.text('1 card').evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sidebar_item_decks')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('home_empty_decks_state')), findsNothing);
+      expect(find.text('1 deck · 1 card'), findsOneWidget);
+      expect(find.text('Default'), findsOneWidget);
+    },
+  );
+
+  test(
+    'deleteDeck soft-deletes deck, cascades cards and review_logs, and allows re-creating or re-importing',
+    () async {
+      await repo.createDeck('Custom Deck');
+      await repo.createCard(
+        const BrowserCard(
+          id: 'cd_1',
+          term: '風',
+          reading: 'かぜ',
+          meaning: 'wind',
+          dueLabel: 'New',
+          dueStatus: CardDueStatus.newCard,
+          deckName: 'Custom Deck',
+        ),
+      );
+      await repo.recordReview(
+        cardId: 'cd_1',
+        rating: ReviewRating.good,
+        durationMs: 5000,
+      );
+
+      final n3 = demoCatalogDecks.firstWhere((d) => d.slug == 'jlpt-n3-vocab');
+      await repo.importCatalogDeck(n3);
+
+      await repo.deleteDeck('Custom Deck');
+      await repo.deleteDeck('JLPT N3 Vocabulary');
+
+      final snapAfterDelete = await repo.loadSnapshot();
+      expect(snapAfterDelete.decks, isEmpty);
+      expect(snapAfterDelete.browserCards, isEmpty);
+
+      final logCount = Sqflite.firstIntValue(
+        await db.rawQuery('SELECT COUNT(*) FROM review_logs'),
+      );
+      expect(logCount, 0);
+
+      final dirty = await repo.loadDirtyBatch();
+      final deletedCustomDeck = dirty.decks.firstWhere(
+        (d) => d.name == 'Custom Deck',
+      );
+      expect(deletedCustomDeck.deletedAtMs, isNotNull);
+      final deletedCustomCard = dirty.cards.firstWhere((c) => c.id == 'cd_1');
+      expect(deletedCustomCard.deletedAtMs, isNotNull);
+
+      // Re-creating and re-importing soft-deleted decks succeeds cleanly.
+      await repo.createDeck('Custom Deck');
+      await repo.importCatalogDeck(n3);
+
+      final snapRestored = await repo.loadSnapshot();
+      expect(snapRestored.decks.any((d) => d.name == 'Custom Deck'), isTrue);
+      expect(
+        snapRestored.decks.any((d) => d.sourceSlug == 'jlpt-n3-vocab'),
+        isTrue,
+      );
+      expect(
+        snapRestored.browserCards.any((c) => c.deckName == 'JLPT N3 Vocabulary'),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'Long-pressing a deck opens centered menu with Add card, Export deck, and Delete deck',
+    (WidgetTester tester) async {
+      await tester.runAsync(() => repo.createDeck('JLPT N2 Grammar'));
+
+      await tester.pumpWidget(RecallDeckApp(repository: repo));
+      await pumpUntil(
+        tester,
+        () => find.text('1 deck · 0 cards').evaluate().isNotEmpty,
+      );
+
+      await tester.longPress(find.text('JLPT N2 Grammar'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byKey(const Key('deck_actions_dialog')), findsOneWidget);
+      expect(find.byKey(const Key('deck_action_add_card')), findsOneWidget);
+      expect(find.byKey(const Key('deck_action_export')), findsOneWidget);
+      expect(find.byKey(const Key('deck_action_delete')), findsOneWidget);
+      expect(find.text('Add card'), findsOneWidget);
+      expect(find.text('Export deck'), findsOneWidget);
+      expect(find.text('Delete deck'), findsOneWidget);
+      expect(find.text('Study deck'), findsNothing);
+      expect(find.text('Publish to catalog'), findsNothing);
+
+      // Add card opens CardEditorPage pre-selected to the held deck.
+      await tester.tap(find.byKey(const Key('deck_action_add_card')));
+      await tester.pumpAndSettle();
+      expect(find.byType(CardEditorPage), findsOneWidget);
+      expect(find.text('JLPT N2 Grammar'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('card_field_term')), '雨');
+      await tester.enterText(find.byKey(const Key('card_field_reading')), 'あめ');
+      await tester.enterText(
+        find.byKey(const Key('card_field_meaning')),
+        'rain',
+      );
+      await tester.tap(find.byKey(const Key('card_editor_save')));
+      await pumpUntil(
+        tester,
         () => find.text('1 deck · 1 card').evaluate().isNotEmpty,
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('home_empty_decks_state')), findsNothing);
-      expect(find.text('Default'), findsOneWidget);
+      // Long-press -> Delete deck -> Cancel keeps deck intact.
+      await tester.longPress(find.text('JLPT N2 Grammar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('deck_action_delete')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DeleteDeckDialog), findsOneWidget);
+      expect(find.text('Delete "JLPT N2 Grammar"?'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('delete_deck_dialog_cancel')));
+      await tester.pumpAndSettle();
+      expect(find.text('1 deck · 1 card'), findsOneWidget);
+
+      // Long-press -> Delete deck -> Confirm deletes deck persistently.
+      await tester.longPress(find.text('JLPT N2 Grammar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('deck_action_delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('delete_deck_dialog_confirm')));
+      await pumpUntil(
+        tester,
+        () => find.text('0 decks · 0 cards').evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_empty_decks_state')), findsOneWidget);
+
+      // Remount to confirm deletion persisted in SQLite.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(RecallDeckApp(repository: repo));
+      await pumpUntil(
+        tester,
+        () => find.text('0 decks · 0 cards').evaluate().isNotEmpty,
+      );
+      expect(find.byKey(const Key('home_empty_decks_state')), findsOneWidget);
+      expect(find.text('JLPT N2 Grammar'), findsNothing);
     },
   );
 }
