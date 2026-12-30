@@ -8,7 +8,9 @@ import '../models.dart';
 import 'app_database.dart';
 import 'cloud_sync_models.dart';
 import 'deck_package.dart';
+import 'recall_time.dart';
 import 'srs_scheduler.dart';
+import 'study_streak.dart';
 
 class RecallSnapshot {
   const RecallSnapshot({
@@ -18,6 +20,7 @@ class RecallSnapshot {
     required this.statsByDeck,
     required this.reviewedToday,
     required this.studyMinutesToday,
+    this.studyStreak = StudyStreak.empty,
   });
 
   final List<Deck> decks;
@@ -26,6 +29,7 @@ class RecallSnapshot {
   final Map<String, DeckStatistics> statsByDeck;
   final int reviewedToday;
   final int studyMinutesToday;
+  final StudyStreak studyStreak;
 }
 
 class RecallRepository {
@@ -156,11 +160,12 @@ class RecallRepository {
   Future<RecallSnapshot> loadSnapshot() async {
     final now = _clock();
     final today = SrsScheduler.startOfDay(now);
+    final todayKey = RecallTime.calendarDayKey(now);
     final endOfTodayMs = SrsScheduler.endOfDay(now).millisecondsSinceEpoch;
     final startOfTodayMs = today.millisecondsSinceEpoch;
-    final yearAgoMs = DateTime(
-      today.year - 1,
-      today.month,
+    final yearAgoMs = RecallTime.fromUtcPlus7Wall(
+      todayKey.year - 1,
+      todayKey.month,
       1,
     ).millisecondsSinceEpoch;
 
@@ -185,6 +190,13 @@ class RecallRepository {
       ORDER BY r.reviewed_at ASC
       ''',
       [yearAgoMs],
+    );
+    final allReviewTimestampRows = await db.rawQuery(
+      'SELECT reviewed_at FROM review_logs',
+    );
+    final studyStreak = StudyStreakCalculator.compute(
+      allReviewTimestampRows.map((row) => row['reviewed_at']! as int),
+      now: now,
     );
 
     final deckNamesById = <int, String>{};
@@ -315,6 +327,7 @@ class RecallRepository {
       statsByDeck: statsByDeck,
       reviewedToday: allDeckStats.reviewedToday,
       studyMinutesToday: allDeckStats.studyMinutes,
+      studyStreak: studyStreak,
     );
   }
 
@@ -352,12 +365,11 @@ class RecallRepository {
   }
 
   (CardDueStatus, String) _formatFutureDue(int dueAtMs, DateTime today) {
-    final dueDate = DateTime.fromMillisecondsSinceEpoch(dueAtMs);
-    final dueDay = DateTime(dueDate.year, dueDate.month, dueDate.day);
-    final daysAhead = (dueDay.difference(today).inHours / 24).round().clamp(
-      1,
-      3650,
+    final dueDay = RecallTime.calendarDayKey(
+      DateTime.fromMillisecondsSinceEpoch(dueAtMs),
     );
+    final todayKey = RecallTime.calendarDayKey(today);
+    final daysAhead = dueDay.difference(todayKey).inDays.clamp(1, 3650);
     return (CardDueStatus.scheduled, formatIntervalDays(daysAhead));
   }
 
@@ -380,6 +392,7 @@ class RecallRepository {
     final bars3m = List<int>.filled(13, 0);
     final bars1y = List<int>.filled(12, 0);
 
+    final todayKey = RecallTime.calendarDayKey(today);
     for (final log in logs) {
       final reviewedAtMs = log['reviewed_at']! as int;
       final rating = log['rating']! as int;
@@ -392,9 +405,10 @@ class RecallRepository {
         durationTodayMs += durationMs;
       }
 
-      final logDt = DateTime.fromMillisecondsSinceEpoch(reviewedAtMs);
-      final logDay = DateTime(logDt.year, logDt.month, logDt.day);
-      final daysAgo = (today.difference(logDay).inHours / 24).round();
+      final logDay = RecallTime.calendarDayKey(
+        DateTime.fromMillisecondsSinceEpoch(reviewedAtMs),
+      );
+      final daysAgo = todayKey.difference(logDay).inDays;
       if (daysAgo >= 0 && daysAgo < 30) {
         bars30d[29 - daysAgo]++;
       }
@@ -405,7 +419,7 @@ class RecallRepository {
         }
       }
       final monthsAgo =
-          (today.year - logDt.year) * 12 + (today.month - logDt.month);
+          (todayKey.year - logDay.year) * 12 + (todayKey.month - logDay.month);
       if (monthsAgo >= 0 && monthsAgo < 12) {
         bars1y[11 - monthsAgo]++;
       }
@@ -418,12 +432,12 @@ class RecallRepository {
         ? 0
         : (passedCount * 100 / logs.length).round();
 
-    final start30d = today.subtract(const Duration(days: 29));
-    final mid30d = today.subtract(const Duration(days: 15));
-    final start3m = today.subtract(const Duration(days: 90));
-    final mid3m = today.subtract(const Duration(days: 45));
-    final start1y = DateTime(today.year, today.month - 11, 1);
-    final mid1y = DateTime(today.year, today.month - 5, 1);
+    final start30d = todayKey.subtract(const Duration(days: 29));
+    final mid30d = todayKey.subtract(const Duration(days: 15));
+    final start3m = todayKey.subtract(const Duration(days: 90));
+    final mid3m = todayKey.subtract(const Duration(days: 45));
+    final start1y = DateTime.utc(todayKey.year, todayKey.month - 11, 1);
+    final mid1y = DateTime.utc(todayKey.year, todayKey.month - 5, 1);
 
     return DeckStatistics(
       reviewedToday: reviewedToday,

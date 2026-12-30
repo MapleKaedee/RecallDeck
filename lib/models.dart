@@ -171,6 +171,29 @@ class DeckProgress {
   const DeckProgress({required this.deckName, required this.learnedPercent});
 }
 
+class StudyStreak {
+  const StudyStreak({
+    required this.currentDays,
+    required this.longestDays,
+    required this.studiedToday,
+    required this.last7DaysStudied,
+  });
+
+  static const empty = StudyStreak(
+    currentDays: 0,
+    longestDays: 0,
+    studiedToday: false,
+    last7DaysStudied: [false, false, false, false, false, false, false],
+  );
+
+  final int currentDays;
+  final int longestDays;
+  final bool studiedToday;
+
+  /// 7 booleans ordered from oldest (today - 6 days) to newest (today).
+  final List<bool> last7DaysStudied;
+}
+
 class DeckStatistics {
   final int reviewedToday;
   final int studyMinutes;

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../formatters.dart';
 import '../models.dart';
+import 'recall_time.dart';
 
 class SrsScheduleResult {
   const SrsScheduleResult({
@@ -20,11 +21,9 @@ class SrsScheduleResult {
 }
 
 class SrsScheduler {
-  static DateTime startOfDay(DateTime dt) =>
-      DateTime(dt.year, dt.month, dt.day);
+  static DateTime startOfDay(DateTime dt) => RecallTime.startOfDay(dt);
 
-  static DateTime endOfDay(DateTime dt) =>
-      DateTime(dt.year, dt.month, dt.day, 23, 59, 59, 999);
+  static DateTime endOfDay(DateTime dt) => RecallTime.endOfDay(dt);
 
   static SrsScheduleResult schedule({
     required CardState currentState,

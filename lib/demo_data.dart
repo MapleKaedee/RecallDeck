@@ -1,5 +1,12 @@
 import 'models.dart';
 
+const demoStudyStreak = StudyStreak(
+  currentDays: 3,
+  longestDays: 7,
+  studiedToday: true,
+  last7DaysStudied: [false, true, false, false, true, true, true],
+);
+
 const demoCards = [
   StudyCard(
     term: '勉強',

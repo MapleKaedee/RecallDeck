@@ -16,6 +16,7 @@ import 'data/cloud_sync_models.dart';
 import 'data/cloud_sync_service.dart';
 import 'data/deck_file_service.dart';
 import 'data/deck_package.dart';
+import 'data/notification_service.dart';
 import 'data/recall_repository.dart';
 import 'data/srs_scheduler.dart';
 import 'data/supabase_auth_client.dart';
@@ -25,9 +26,11 @@ import 'download_decks_page.dart';
 import 'formatters.dart';
 import 'import_deck_dialog.dart';
 import 'models.dart';
+import 'notification_settings_dialog.dart';
 import 'publish_deck_page.dart';
 import 'sidebar.dart';
 import 'statistics_page.dart';
+import 'streak_dialog.dart';
 import 'update_dialog.dart';
 
 export 'account_page.dart';
@@ -43,8 +46,12 @@ export 'data/cloud_sync_models.dart';
 export 'data/cloud_sync_service.dart';
 export 'data/deck_file_service.dart';
 export 'data/deck_package.dart';
+export 'data/notification_service.dart';
 export 'data/recall_repository.dart';
+export 'data/recall_time.dart';
+export 'data/reminder_schedule.dart';
 export 'data/srs_scheduler.dart';
+export 'data/study_streak.dart';
 export 'data/supabase_auth_client.dart';
 export 'delete_dialog.dart';
 export 'download_decks_page.dart';
@@ -52,9 +59,11 @@ export 'formatters.dart';
 export 'import_deck_dialog.dart';
 export 'moderation_queue_page.dart';
 export 'my_submissions_page.dart';
+export 'notification_settings_dialog.dart';
 export 'publish_deck_page.dart';
 export 'sidebar.dart';
 export 'statistics_page.dart';
+export 'streak_dialog.dart';
 export 'update_dialog.dart';
 
 Future<void> main() async {
@@ -86,10 +95,9 @@ Future<void> main() async {
           baseUrl: supabaseConfig.url,
           publishableKey: supabaseConfig.publishableKey,
         );
-  final appUpdater =
-      (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-      ? AppUpdater()
-      : null;
+  final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  final appUpdater = isAndroid ? AppUpdater() : null;
+  final notificationService = isAndroid ? AppNotificationService() : null;
   runApp(
     RecallDeckApp(
       decks: const [],
@@ -101,6 +109,7 @@ Future<void> main() async {
       cloudSyncClient: cloudSyncClient,
       deckFileService: const PlatformDeckFileService(),
       appUpdater: appUpdater,
+      notificationService: notificationService,
     ),
   );
 }
@@ -117,6 +126,8 @@ class RecallDeckApp extends StatelessWidget {
     this.cloudSyncClient,
     this.deckFileService,
     this.appUpdater,
+    this.notificationService,
+    this.initialStreak,
   });
 
   final List<Deck> decks;
@@ -128,6 +139,8 @@ class RecallDeckApp extends StatelessWidget {
   final CloudSyncClient? cloudSyncClient;
   final DeckFileService? deckFileService;
   final AppUpdater? appUpdater;
+  final AppNotificationService? notificationService;
+  final StudyStreak? initialStreak;
 
   // This widget is the root of your application.
   @override
@@ -149,6 +162,8 @@ class RecallDeckApp extends StatelessWidget {
         cloudSyncClient: cloudSyncClient,
         deckFileService: deckFileService,
         appUpdater: appUpdater,
+        notificationService: notificationService,
+        initialStreak: initialStreak,
       ),
     );
   }
@@ -168,6 +183,8 @@ class RecallDeckShell extends StatefulWidget {
     this.cloudSyncClient,
     this.deckFileService,
     this.appUpdater,
+    this.notificationService,
+    this.initialStreak,
   });
 
   final List<Deck> decks;
@@ -181,6 +198,8 @@ class RecallDeckShell extends StatefulWidget {
   final CloudSyncClient? cloudSyncClient;
   final DeckFileService? deckFileService;
   final AppUpdater? appUpdater;
+  final AppNotificationService? notificationService;
+  final StudyStreak? initialStreak;
 
   @override
   State<RecallDeckShell> createState() => _RecallDeckShellState();
@@ -218,6 +237,8 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
   AppVersion? _installedVersion;
   bool _updateBannerDismissed = false;
   bool _isCheckingUpdate = false;
+  bool _hasCheckedNotificationPermission = false;
+  StudyStreak _studyStreak = demoStudyStreak;
   String _todaySummary = 'Studied 24 cards in 4 min today';
 
   DeckStatistics _emptyDeckStatistics() {
@@ -268,15 +289,26 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     _browserCards = List<BrowserCard>.of(widget.browserCards);
     if (widget.repository != null) {
       _isLoading = true;
+      _studyStreak = StudyStreak.empty;
       _reloadFromRepository();
     } else if (widget.decks.isEmpty && widget.browserCards.isEmpty) {
       _allDeckStats = _emptyDeckStatistics();
       _statsByDeck = const {};
       _todaySummary = studiedTodaySummary(0, 0);
+      _studyStreak = widget.initialStreak ?? StudyStreak.empty;
+    } else {
+      _studyStreak = widget.initialStreak ?? demoStudyStreak;
     }
     _restoreAuthSession();
     if (widget.appUpdater != null) {
       unawaited(_checkForUpdates(manual: false));
+    }
+    if (widget.notificationService != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_initializeNotificationPermission());
+        }
+      });
     }
   }
 
@@ -350,6 +382,48 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
       updater: updater,
       currentVersion: currentVersion,
       release: release,
+    );
+  }
+
+  Future<void> _initializeNotificationPermission() async {
+    final service = widget.notificationService;
+    if (service == null || _hasCheckedNotificationPermission) {
+      return;
+    }
+    _hasCheckedNotificationPermission = true;
+    try {
+      await service.requestPermissionIfFirstLaunch();
+    } catch (_) {
+      // Non-blocking startup permission check.
+    }
+    await _syncReminderSchedule();
+  }
+
+  Future<void> _syncReminderSchedule() async {
+    final service = widget.notificationService;
+    if (service == null) {
+      return;
+    }
+    try {
+      await service.syncDailyReminders(
+        streak: _studyStreak,
+        dueCardsCount: totalDueToday(_decks),
+      );
+    } catch (_) {
+      // Non-blocking reminder sync.
+    }
+  }
+
+  void _openNotificationSettingsDialog() {
+    final service = widget.notificationService;
+    if (service == null) {
+      return;
+    }
+    showNotificationSettingsDialog(
+      context,
+      notificationService: service,
+      streak: _studyStreak,
+      dueCardsCount: totalDueToday(_decks),
     );
   }
 
@@ -511,6 +585,15 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
   @override
   void didUpdateWidget(covariant RecallDeckShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.notificationService != oldWidget.notificationService &&
+        widget.notificationService != null) {
+      _hasCheckedNotificationPermission = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_initializeNotificationPermission());
+        }
+      });
+    }
     if (widget.authClient != oldWidget.authClient ||
         widget.cloudSyncClient != oldWidget.cloudSyncClient) {
       _authSession = null;
@@ -532,6 +615,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     if (widget.repository != oldWidget.repository) {
       if (widget.repository != null) {
         _isLoading = true;
+        _studyStreak = StudyStreak.empty;
         _reloadFromRepository();
       } else {
         _isLoading = false;
@@ -542,10 +626,12 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
           _allDeckStats = _emptyDeckStatistics();
           _statsByDeck = const {};
           _todaySummary = studiedTodaySummary(0, 0);
+          _studyStreak = widget.initialStreak ?? StudyStreak.empty;
         } else {
           _allDeckStats = demoAllDeckStatistics;
           _statsByDeck = demoDeckStatisticsByName;
           _todaySummary = 'Studied 24 cards in 4 min today';
+          _studyStreak = widget.initialStreak ?? demoStudyStreak;
         }
       }
       return;
@@ -565,6 +651,13 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         _allDeckStats = _emptyDeckStatistics();
         _statsByDeck = const {};
         _todaySummary = studiedTodaySummary(0, 0);
+        _studyStreak = widget.initialStreak ?? StudyStreak.empty;
+      } else if (widget.initialStreak != oldWidget.initialStreak) {
+        _studyStreak =
+            widget.initialStreak ??
+            ((widget.decks.isEmpty && widget.browserCards.isEmpty)
+                ? StudyStreak.empty
+                : demoStudyStreak);
       }
     }
   }
@@ -588,8 +681,10 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         snapshot.reviewedToday,
         snapshot.studyMinutesToday,
       );
+      _studyStreak = snapshot.studyStreak;
       _isLoading = false;
     });
+    unawaited(_syncReminderSchedule());
     await _refreshPendingSyncCount();
   }
 
@@ -1348,6 +1443,12 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
             onCheckForUpdates: widget.appUpdater != null
                 ? () => _checkForUpdates(manual: true)
                 : null,
+            onOpenNotifications: widget.notificationService != null
+                ? _openNotificationSettingsDialog
+                : null,
+            studyStreak: _studyStreak,
+            onTapStreak: () =>
+                showStudyStreakDialog(context, streak: _studyStreak),
             onOpenDeck: (deck) => _openDeckFromHome(context, deck),
             onOpenDownloadDecks: () {
               setState(() {
@@ -1456,6 +1557,85 @@ class _DrawerMenuButton extends StatelessWidget {
   }
 }
 
+class _HomeStreakBadge extends StatelessWidget {
+  const _HomeStreakBadge({required this.streak, this.onTap});
+
+  final StudyStreak streak;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isActive = streak.studiedToday;
+    final hasStreak = streak.currentDays > 0;
+    final fillColor = isActive
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.white.withValues(alpha: 0.08);
+    final border = isActive
+        ? Border.all(color: const Color(0x66FFB74D), width: 1)
+        : null;
+    final iconColor = isActive
+        ? const Color(0xFFFF9F43)
+        : hasStreak
+        ? Colors.white.withValues(alpha: 0.72)
+        : Colors.white.withValues(alpha: 0.60);
+    final textColor = isActive
+        ? Colors.white
+        : hasStreak
+        ? Colors.white.withValues(alpha: 0.85)
+        : Colors.white.withValues(alpha: 0.72);
+    final tooltip = isActive
+        ? '${streak.currentDays} ${streak.currentDays == 1 ? 'day' : 'days'} streak · studied today'
+        : hasStreak
+        ? '${streak.currentDays} ${streak.currentDays == 1 ? 'day' : 'days'} streak · study today to continue'
+        : '0 day streak · study today to start';
+
+    return Center(
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: const Key('home_streak_button'),
+            borderRadius: BorderRadius.circular(15),
+            onTap: onTap,
+            child: Container(
+              height: 30,
+              padding: const EdgeInsets.fromLTRB(6, 0, 8, 0),
+              decoration: BoxDecoration(
+                color: fillColor,
+                borderRadius: BorderRadius.circular(15),
+                border: border,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isActive
+                        ? Icons.local_fire_department
+                        : Icons.local_fire_department_outlined,
+                    size: 16,
+                    color: iconColor,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${streak.currentDays}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                      height: 16 / 13,
+                      color: textColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -1471,6 +1651,9 @@ class HomePage extends StatefulWidget {
     this.onOpenUpdateDialog,
     this.onDismissUpdateBanner,
     this.onCheckForUpdates,
+    this.onOpenNotifications,
+    this.studyStreak = StudyStreak.empty,
+    this.onTapStreak,
     this.onOpenDeck,
     this.onOpenDownloadDecks,
     this.onOpenAccount,
@@ -1497,6 +1680,9 @@ class HomePage extends StatefulWidget {
   final VoidCallback? onOpenUpdateDialog;
   final VoidCallback? onDismissUpdateBanner;
   final VoidCallback? onCheckForUpdates;
+  final VoidCallback? onOpenNotifications;
+  final StudyStreak studyStreak;
+  final VoidCallback? onTapStreak;
   final ValueChanged<Deck>? onOpenDeck;
   final VoidCallback? onOpenDownloadDecks;
   final VoidCallback? onOpenAccount;
@@ -1716,13 +1902,15 @@ class _HomePageState extends State<HomePage> {
         drawerScrimColor: const Color(0x66000000),
         appBar: AppBar(
           leading: const _DrawerMenuButton(),
-          titleSpacing: 8,
+          titleSpacing: 4,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
                 'RecallDeck',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w500,
@@ -1731,6 +1919,8 @@ class _HomePageState extends State<HomePage> {
               ),
               Text(
                 homeDueSubtitle(dueToday),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w400,
@@ -1741,8 +1931,16 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
           actions: [
+            _HomeStreakBadge(
+              streak: widget.studyStreak,
+              onTap: widget.onTapStreak,
+            ),
+            const SizedBox(width: 2),
             IconButton(
               key: const Key('home_sync_button'),
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
               icon: widget.isSyncing
                   ? const SizedBox(
                       width: 20,
@@ -1772,6 +1970,9 @@ class _HomePageState extends State<HomePage> {
             ),
             IconButton(
               key: const Key('home_account_button'),
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
               icon: Icon(
                 widget.isSignedIn ? Icons.person : Icons.person_outline,
               ),
@@ -1791,6 +1992,12 @@ class _HomePageState extends State<HomePage> {
             PopupMenuButton<String>(
               key: const Key('home_more_menu'),
               icon: const Icon(Icons.more_vert),
+              padding: EdgeInsets.zero,
+              style: IconButton.styleFrom(
+                minimumSize: const Size(40, 48),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
               tooltip: 'More options',
               color: Colors.white,
               onSelected: (value) {
@@ -1802,6 +2009,8 @@ class _HomePageState extends State<HomePage> {
                   _showDeckExportPicker(context);
                 } else if (value == 'check_update') {
                   widget.onCheckForUpdates?.call();
+                } else if (value == 'notifications') {
+                  widget.onOpenNotifications?.call();
                 }
               },
               itemBuilder: (context) => [
@@ -1868,6 +2077,28 @@ class _HomePageState extends State<HomePage> {
                     ],
                   ),
                 ),
+                if (widget.onOpenNotifications != null)
+                  const PopupMenuItem<String>(
+                    value: 'notifications',
+                    key: Key('home_menu_notifications'),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.notifications_outlined,
+                          size: 20,
+                          color: Color(0xFF565862),
+                        ),
+                        SizedBox(width: 12),
+                        Flexible(
+                          child: Text(
+                            'Notifications',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (widget.onCheckForUpdates != null)
                   const PopupMenuItem<String>(
                     value: 'check_update',
