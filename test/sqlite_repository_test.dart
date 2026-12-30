@@ -358,7 +358,7 @@ void main() {
   );
 
   testWidgets(
-    'RecallDeckApp Home FAB shows Create deck and Download deck options and persists created deck',
+    'RecallDeckApp Home FAB expands into pill menu with Download deck, Create deck, and Add card',
     (WidgetTester tester) async {
       await tester.pumpWidget(RecallDeckApp(repository: repo));
       await pumpUntil(
@@ -369,16 +369,34 @@ void main() {
             .isNotEmpty,
       );
 
+      // Expand FAB speed-dial menu.
       await tester.tap(find.byKey(const Key('home_fab')));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('home_fab_actions_sheet')), findsOneWidget);
-      expect(find.byKey(const Key('home_fab_create_deck')), findsOneWidget);
+      expect(find.byKey(const Key('home_fab')), findsNothing);
+      expect(find.byKey(const Key('home_fab_menu')), findsOneWidget);
+      expect(find.byKey(const Key('home_fab_scrim')), findsOneWidget);
       expect(find.byKey(const Key('home_fab_download_deck')), findsOneWidget);
-      expect(find.text('New card'), findsNothing);
-      expect(find.text('Create card'), findsNothing);
+      expect(find.byKey(const Key('home_fab_create_deck')), findsOneWidget);
+      expect(find.byKey(const Key('home_fab_add_card')), findsOneWidget);
+      expect(find.text('Download deck'), findsOneWidget);
+      expect(find.text('Create deck'), findsOneWidget);
+      expect(find.text('Add card'), findsOneWidget);
+      expect(find.text('Create filtered deck'), findsNothing);
 
-      // Create a new empty deck.
+      // Tap scrim collapses the speed-dial menu back to the + FAB.
+      await tester.tap(
+        find.byKey(const Key('home_fab_scrim')),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_fab')), findsOneWidget);
+      expect(find.byKey(const Key('home_fab_menu')), findsNothing);
+      expect(find.byKey(const Key('home_fab_scrim')), findsNothing);
+
+      // Create a new empty deck via speed-dial menu.
+      await tester.tap(find.byKey(const Key('home_fab')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('home_fab_create_deck')));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -424,6 +442,25 @@ void main() {
       );
       expect(confirmButton.onPressed, isNull);
       await tester.tap(find.byKey(const Key('create_deck_dialog_cancel')));
+      await tester.pumpAndSettle();
+
+      // Add card option opens CardEditorPage and persists card into SQLite.
+      await tester.tap(find.byKey(const Key('home_fab')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_fab_add_card')));
+      await tester.pumpAndSettle();
+      expect(find.byType(CardEditorPage), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('card_field_term')), '雪');
+      await tester.enterText(find.byKey(const Key('card_field_reading')), 'ゆき');
+      await tester.enterText(
+        find.byKey(const Key('card_field_meaning')),
+        'snow',
+      );
+      await tester.tap(find.byKey(const Key('card_editor_save')));
+      await pumpUntil(
+        tester,
+        () => find.text('1 deck · 1 card').evaluate().isNotEmpty,
+      );
       await tester.pumpAndSettle();
 
       // Download deck option navigates to Download decks page.

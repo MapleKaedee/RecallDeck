@@ -641,12 +641,12 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     );
   }
 
-  Future<void> _handleAddCardToDeck(BuildContext context, Deck deck) async {
+  Future<void> _handleAddCard(BuildContext context, {Deck? deck}) async {
     final result = await Navigator.of(context).push<CardEditorResult>(
       MaterialPageRoute(
         builder: (context) => CardEditorPage(
           decks: _decks,
-          initialDeckName: deck.name,
+          initialDeckName: deck?.name,
         ),
       ),
     );
@@ -1364,8 +1364,9 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
             onToggleOffline: !hasAuth
                 ? () => setState(() => _isDemoOffline = !_isDemoOffline)
                 : null,
+            onAddCard: () => _handleAddCard(context),
             onCreateDeck: () => _handleCreateDeck(context),
-            onAddCardToDeck: (deck) => _handleAddCardToDeck(context, deck),
+            onAddCardToDeck: (deck) => _handleAddCard(context, deck: deck),
             onDeleteDeck: (deck) => _handleDeleteDeck(context, deck),
             onImportDeck: () => _handleImportDeck(context),
             onExportDeck: (deck) => _handleExportDeck(context, deck),
@@ -1455,7 +1456,7 @@ class _DrawerMenuButton extends StatelessWidget {
   }
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
     this.decks = demoDecks,
@@ -1509,76 +1510,21 @@ class HomePage extends StatelessWidget {
   final ValueChanged<Deck>? onExportDeck;
   final ValueChanged<Deck>? onPublishDeck;
 
-  void _showAddOptionsSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          key: const Key('home_fab_actions_sheet'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: Text(
-                'Add deck',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1B1C22),
-                ),
-              ),
-            ),
-            ListTile(
-              key: const Key('home_fab_create_deck'),
-              leading: const Icon(
-                Icons.create_new_folder_outlined,
-                color: Color(0xFF1E50A2),
-              ),
-              title: const Text(
-                'Create deck',
-                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
-              ),
-              subtitle: const Text(
-                'Start a new empty deck',
-                style: TextStyle(fontSize: 12, color: Color(0xFF565862)),
-              ),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                onCreateDeck?.call();
-              },
-            ),
-            ListTile(
-              key: const Key('home_fab_download_deck'),
-              leading: const Icon(
-                Icons.download_outlined,
-                color: Color(0xFF1E50A2),
-              ),
-              title: const Text(
-                'Download deck',
-                style: TextStyle(fontSize: 14, color: Color(0xFF1B1C22)),
-              ),
-              subtitle: const Text(
-                'Browse decks from the catalog',
-                style: TextStyle(fontSize: 12, color: Color(0xFF565862)),
-              ),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                onOpenDownloadDecks?.call();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  bool _isFabExpanded = false;
+
+  void _collapseFab() {
+    if (_isFabExpanded) {
+      setState(() => _isFabExpanded = false);
+    }
   }
 
   void _showDeckExportPicker(BuildContext context) {
+    final decks = widget.decks;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.white,
@@ -1640,7 +1586,7 @@ class HomePage extends StatelessWidget {
                       ),
                       onTap: () {
                         Navigator.pop(sheetContext);
-                        onExportDeck?.call(deck);
+                        widget.onExportDeck?.call(deck);
                       },
                     );
                   },
@@ -1689,7 +1635,7 @@ class HomePage extends StatelessWidget {
                   key: const Key('deck_action_add_card'),
                   onTap: () {
                     Navigator.pop(dialogContext);
-                    onAddCardToDeck?.call(deck);
+                    widget.onAddCardToDeck?.call(deck);
                   },
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -1707,7 +1653,7 @@ class HomePage extends StatelessWidget {
                   key: const Key('deck_action_export'),
                   onTap: () {
                     Navigator.pop(dialogContext);
-                    onExportDeck?.call(deck);
+                    widget.onExportDeck?.call(deck);
                   },
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -1725,7 +1671,7 @@ class HomePage extends StatelessWidget {
                   key: const Key('deck_action_delete'),
                   onTap: () {
                     Navigator.pop(dialogContext);
-                    onDeleteDeck?.call(deck);
+                    widget.onDeleteDeck?.call(deck);
                   },
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -1755,174 +1701,124 @@ class HomePage extends StatelessWidget {
       color: Color(0xFF565862),
       fontWeight: FontWeight.w500,
     );
+    final decks = widget.decks;
     final totalCards = totalCardsCount(decks);
     final dueToday = totalDueToday(decks);
-    return Scaffold(
-      drawer: drawer,
-      drawerScrimColor: const Color(0x66000000),
-      appBar: AppBar(
-        leading: const _DrawerMenuButton(),
-        titleSpacing: 8,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'RecallDeck',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
-                height: 22 / 18,
+    return PopScope(
+      canPop: !_isFabExpanded,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isFabExpanded) {
+          _collapseFab();
+        }
+      },
+      child: Scaffold(
+        drawer: widget.drawer,
+        drawerScrimColor: const Color(0x66000000),
+        appBar: AppBar(
+          leading: const _DrawerMenuButton(),
+          titleSpacing: 8,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'RecallDeck',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w500,
+                  height: 22 / 18,
+                ),
               ),
-            ),
-            Text(
-              homeDueSubtitle(dueToday),
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w400,
-                height: 17 / 13,
-                color: Colors.white.withValues(alpha: 0.85),
+              Text(
+                homeDueSubtitle(dueToday),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  height: 17 / 13,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            key: const Key('home_sync_button'),
-            icon: isSyncing
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : Icon(isOffline ? Icons.cloud_off_outlined : Icons.sync),
-            tooltip: isSyncing
-                ? 'Syncing...'
-                : isSignedIn
-                ? (isOffline ? 'Offline · tap to retry sync' : 'Sync now')
-                : (onToggleOffline != null
-                      ? (isOffline ? 'Offline' : 'Sync')
-                      : 'Offline · tap to sign in'),
-            onPressed: isSyncing
-                ? null
-                : (isSignedIn
-                      ? (onSync ?? onOpenAccount)
-                      : (onToggleOffline ?? onOpenAccount)),
+            ],
           ),
-          IconButton(
-            key: const Key('home_account_button'),
-            icon: Icon(isSignedIn ? Icons.person : Icons.person_outline),
-            tooltip: isSignedIn ? 'Account' : 'Sign in',
-            onPressed: () {
-              if (onOpenAccount != null) {
-                onOpenAccount!();
-              } else {
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  const SnackBar(
-                    content: Text('Cloud account is not configured.'),
-                  ),
-                );
-              }
-            },
-          ),
-          PopupMenuButton<String>(
-            key: const Key('home_more_menu'),
-            icon: const Icon(Icons.more_vert),
-            tooltip: 'More options',
-            color: Colors.white,
-            onSelected: (value) {
-              if (value == 'download') {
-                onOpenDownloadDecks?.call();
-              } else if (value == 'import') {
-                onImportDeck?.call();
-              } else if (value == 'export') {
-                _showDeckExportPicker(context);
-              } else if (value == 'check_update') {
-                onCheckForUpdates?.call();
-              }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem<String>(
-                value: 'download',
-                key: Key('home_menu_download_decks'),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.download_outlined,
-                      size: 20,
-                      color: Color(0xFF565862),
-                    ),
-                    SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        'Download decks',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+          actions: [
+            IconButton(
+              key: const Key('home_sync_button'),
+              icon: widget.isSyncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
                       ),
+                    )
+                  : Icon(
+                      widget.isOffline ? Icons.cloud_off_outlined : Icons.sync,
                     ),
-                  ],
-                ),
+              tooltip: widget.isSyncing
+                  ? 'Syncing...'
+                  : widget.isSignedIn
+                  ? (widget.isOffline
+                        ? 'Offline · tap to retry sync'
+                        : 'Sync now')
+                  : (widget.onToggleOffline != null
+                        ? (widget.isOffline ? 'Offline' : 'Sync')
+                        : 'Offline · tap to sign in'),
+              onPressed: widget.isSyncing
+                  ? null
+                  : (widget.isSignedIn
+                        ? (widget.onSync ?? widget.onOpenAccount)
+                        : (widget.onToggleOffline ?? widget.onOpenAccount)),
+            ),
+            IconButton(
+              key: const Key('home_account_button'),
+              icon: Icon(
+                widget.isSignedIn ? Icons.person : Icons.person_outline,
               ),
-              const PopupMenuItem<String>(
-                value: 'import',
-                key: Key('home_menu_import_deck'),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.file_open_outlined,
-                      size: 20,
-                      color: Color(0xFF565862),
+              tooltip: widget.isSignedIn ? 'Account' : 'Sign in',
+              onPressed: () {
+                if (widget.onOpenAccount != null) {
+                  widget.onOpenAccount!();
+                } else {
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    const SnackBar(
+                      content: Text('Cloud account is not configured.'),
                     ),
-                    SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        'Import deck (.rdeck)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const PopupMenuItem<String>(
-                value: 'export',
-                key: Key('home_menu_export_deck'),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.ios_share_outlined,
-                      size: 20,
-                      color: Color(0xFF565862),
-                    ),
-                    SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        'Export deck (.rdeck)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (onCheckForUpdates != null)
+                  );
+                }
+              },
+            ),
+            PopupMenuButton<String>(
+              key: const Key('home_more_menu'),
+              icon: const Icon(Icons.more_vert),
+              tooltip: 'More options',
+              color: Colors.white,
+              onSelected: (value) {
+                if (value == 'download') {
+                  widget.onOpenDownloadDecks?.call();
+                } else if (value == 'import') {
+                  widget.onImportDeck?.call();
+                } else if (value == 'export') {
+                  _showDeckExportPicker(context);
+                } else if (value == 'check_update') {
+                  widget.onCheckForUpdates?.call();
+                }
+              },
+              itemBuilder: (context) => [
                 const PopupMenuItem<String>(
-                  value: 'check_update',
-                  key: Key('home_menu_check_updates'),
+                  value: 'download',
+                  key: Key('home_menu_download_decks'),
                   child: Row(
                     children: [
                       Icon(
-                        Icons.system_update_outlined,
+                        Icons.download_outlined,
                         size: 20,
                         color: Color(0xFF565862),
                       ),
                       SizedBox(width: 12),
                       Flexible(
                         child: Text(
-                          'Check for updates',
+                          'Download decks',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1930,186 +1826,398 @@ class HomePage extends StatelessWidget {
                     ],
                   ),
                 ),
-            ],
-          ),
-        ],
-        backgroundColor: Color(0xFF1E50A2),
-        foregroundColor: Colors.white,
-      ),
-      body: Column(
-        children: [
-          if (showOfflineBanner)
-            Container(
-              key: const Key('offline_notice_banner'),
-              width: double.infinity,
-              constraints: const BoxConstraints(minHeight: 52),
-              color: const Color(0xFFECE9E0),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: const Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.cloud_off_outlined,
-                    size: 24,
-                    color: Color(0xFF565862),
-                  ),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      "You're offline. Reviews are saved on this device and "
-                      'sync when you reconnect.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                        height: 18 / 12,
-                        color: Color(0xFF1B1C22),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (availableUpdate != null)
-            Container(
-              key: const Key('home_update_banner'),
-              width: double.infinity,
-              constraints: const BoxConstraints(minHeight: 48),
-              color: const Color(0xFFDDE5F3),
-              padding: const EdgeInsets.only(left: 16, right: 4),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.system_update_outlined,
-                    size: 20,
-                    color: Color(0xFF1E50A2),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Update available · ${availableUpdate!.version.displayLabel}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF1E50A2),
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    key: const Key('home_update_banner_action'),
-                    onPressed: onOpenUpdateDialog,
-                    style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFF1E50A2),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: const Size(0, 36),
-                    ),
-                    child: const Text(
-                      'Update',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    key: const Key('home_update_banner_dismiss'),
-                    onPressed: onDismissUpdateBanner,
-                    icon: const Icon(
-                      Icons.close,
-                      size: 18,
-                      color: Color(0xFF1E50A2),
-                    ),
-                    tooltip: 'Dismiss update notice',
-                  ),
-                ],
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(left: 16, right: 12),
-            child: SizedBox(
-              height: 32,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      deckSummary(decks.length, totalCards),
-                      style: const TextStyle(
-                        fontSize: 12,
+                const PopupMenuItem<String>(
+                  value: 'import',
+                  key: Key('home_menu_import_deck'),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.file_open_outlined,
+                        size: 20,
                         color: Color(0xFF565862),
                       ),
+                      SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          'Import deck (.rdeck)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'export',
+                  key: Key('home_menu_export_deck'),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.ios_share_outlined,
+                        size: 20,
+                        color: Color(0xFF565862),
+                      ),
+                      SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          'Export deck (.rdeck)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.onCheckForUpdates != null)
+                  const PopupMenuItem<String>(
+                    value: 'check_update',
+                    key: Key('home_menu_check_updates'),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.system_update_outlined,
+                          size: 20,
+                          color: Color(0xFF565862),
+                        ),
+                        SizedBox(width: 12),
+                        Flexible(
+                          child: Text(
+                            'Check for updates',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  if (decks.isNotEmpty) ...[
-                    SizedBox(
-                      width: 44,
-                      child: Text(
-                        'New',
-                        textAlign: TextAlign.right,
-                        style: labelStyle,
-                      ),
+              ],
+            ),
+          ],
+          backgroundColor: const Color(0xFF1E50A2),
+          foregroundColor: Colors.white,
+        ),
+        body: Stack(
+          children: [
+            Column(
+              children: [
+                if (widget.showOfflineBanner)
+                  Container(
+                    key: const Key('offline_notice_banner'),
+                    width: double.infinity,
+                    constraints: const BoxConstraints(minHeight: 52),
+                    color: const Color(0xFFECE9E0),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
                     ),
-                    SizedBox(
-                      width: 44,
-                      child: Text(
-                        'Learn',
-                        textAlign: TextAlign.right,
-                        style: labelStyle,
-                      ),
+                    child: const Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.cloud_off_outlined,
+                          size: 24,
+                          color: Color(0xFF565862),
+                        ),
+                        SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            "You're offline. Reviews are saved on this device and "
+                            'sync when you reconnect.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w400,
+                              height: 18 / 12,
+                              color: Color(0xFF1B1C22),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    SizedBox(
-                      width: 44,
-                      child: Text(
-                        'Due',
-                        textAlign: TextAlign.right,
-                        style: labelStyle,
-                      ),
+                  ),
+                if (widget.availableUpdate != null)
+                  Container(
+                    key: const Key('home_update_banner'),
+                    width: double.infinity,
+                    constraints: const BoxConstraints(minHeight: 48),
+                    color: const Color(0xFFDDE5F3),
+                    padding: const EdgeInsets.only(left: 16, right: 4),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.system_update_outlined,
+                          size: 20,
+                          color: Color(0xFF1E50A2),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Update available · ${widget.availableUpdate!.version.displayLabel}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFF1E50A2),
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          key: const Key('home_update_banner_action'),
+                          onPressed: widget.onOpenUpdateDialog,
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFF1E50A2),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            minimumSize: const Size(0, 36),
+                          ),
+                          child: const Text(
+                            'Update',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('home_update_banner_dismiss'),
+                          onPressed: widget.onDismissUpdateBanner,
+                          icon: const Icon(
+                            Icons.close,
+                            size: 18,
+                            color: Color(0xFF1E50A2),
+                          ),
+                          tooltip: 'Dismiss update notice',
+                        ),
+                      ],
                     ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 16, right: 12),
+                  child: SizedBox(
+                    height: 32,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            deckSummary(decks.length, totalCards),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF565862),
+                            ),
+                          ),
+                        ),
+                        if (decks.isNotEmpty) ...[
+                          SizedBox(
+                            width: 44,
+                            child: Text(
+                              'New',
+                              textAlign: TextAlign.right,
+                              style: labelStyle,
+                            ),
+                          ),
+                          SizedBox(
+                            width: 44,
+                            child: Text(
+                              'Learn',
+                              textAlign: TextAlign.right,
+                              style: labelStyle,
+                            ),
+                          ),
+                          SizedBox(
+                            width: 44,
+                            child: Text(
+                              'Due',
+                              textAlign: TextAlign.right,
+                              style: labelStyle,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: decks.isEmpty
+                      ? _EmptyDecksBody(
+                          onOpenDownloadDecks: widget.onOpenDownloadDecks,
+                          onImportDeck: widget.onImportDeck,
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.only(bottom: 88),
+                          itemCount: decks.length,
+                          itemBuilder: (context, index) {
+                            final deck = decks[index];
+                            return DeckRow(
+                              deck: deck,
+                              cards: widget.cards,
+                              onTap: widget.onOpenDeck == null
+                                  ? null
+                                  : () => widget.onOpenDeck!(deck),
+                              onLongPress: () =>
+                                  _showDeckActionsDialog(context, deck),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+            if (_isFabExpanded)
+              Positioned.fill(
+                child: GestureDetector(
+                  key: const Key('home_fab_scrim'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _collapseFab,
+                  child: const ColoredBox(color: Color(0xBFF7F5EF)),
+                ),
+              ),
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  alignment: Alignment.bottomRight,
+                  children: [
+                    ...previousChildren,
+                    ?currentChild,
                   ],
-                ],
+                ),
+                child: _isFabExpanded
+                    ? Column(
+                        key: const Key('home_fab_menu'),
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          _HomeFabPill(
+                            key: const Key('home_fab_download_deck'),
+                            icon: Icons.download_outlined,
+                            label: 'Download deck',
+                            backgroundColor: const Color(0xFFDDE5F3),
+                            foregroundColor: const Color(0xFF1B1C22),
+                            height: 52,
+                            elevation: 4,
+                            shadowColor: const Color(0x33000000),
+                            padding: const EdgeInsets.fromLTRB(18, 0, 20, 0),
+                            onPressed: () {
+                              _collapseFab();
+                              widget.onOpenDownloadDecks?.call();
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          _HomeFabPill(
+                            key: const Key('home_fab_create_deck'),
+                            icon: Icons.create_new_folder_outlined,
+                            label: 'Create deck',
+                            backgroundColor: const Color(0xFFDDE5F3),
+                            foregroundColor: const Color(0xFF1B1C22),
+                            height: 52,
+                            elevation: 4,
+                            shadowColor: const Color(0x33000000),
+                            padding: const EdgeInsets.fromLTRB(18, 0, 20, 0),
+                            onPressed: () {
+                              _collapseFab();
+                              widget.onCreateDeck?.call();
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          _HomeFabPill(
+                            key: const Key('home_fab_add_card'),
+                            icon: Icons.add_box_outlined,
+                            label: 'Add card',
+                            backgroundColor: const Color(0xFF1E50A2),
+                            foregroundColor: Colors.white,
+                            height: 56,
+                            elevation: 6,
+                            shadowColor: const Color(0x40000000),
+                            padding: const EdgeInsets.fromLTRB(20, 0, 22, 0),
+                            onPressed: () {
+                              _collapseFab();
+                              widget.onAddCard?.call();
+                            },
+                          ),
+                        ],
+                      )
+                    : FloatingActionButton(
+                        key: const Key('home_fab'),
+                        onPressed: () => setState(() => _isFabExpanded = true),
+                        backgroundColor: const Color(0xFF1E50A2),
+                        foregroundColor: Colors.white,
+                        child: const Icon(Icons.add),
+                      ),
+              ),
+            ),
+          ],
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              widget.todaySummary,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                color: Color(0xFF565862),
+                height: 18 / 13,
               ),
             ),
           ),
-          Expanded(
-            child: decks.isEmpty
-                ? _EmptyDecksBody(
-                    onOpenDownloadDecks: onOpenDownloadDecks,
-                    onImportDeck: onImportDeck,
-                  )
-                : ListView.builder(
-                    itemCount: decks.length,
-                    itemBuilder: (context, index) {
-                      final deck = decks[index];
-                      return DeckRow(
-                        deck: deck,
-                        cards: cards,
-                        onTap: onOpenDeck == null
-                            ? null
-                            : () => onOpenDeck!(deck),
-                        onLongPress: () => _showDeckActionsDialog(context, deck),
-                      );
-                    },
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeFabPill extends StatelessWidget {
+  const _HomeFabPill({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.height,
+    required this.elevation,
+    required this.shadowColor,
+    required this.padding,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final double height;
+  final double elevation;
+  final Color shadowColor;
+  final EdgeInsets padding;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: backgroundColor,
+      elevation: elevation,
+      shadowColor: shadowColor,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onPressed,
+        child: SizedBox(
+          height: height,
+          child: Padding(
+            padding: padding,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 20, color: foregroundColor),
+                const SizedBox(width: 12),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: foregroundColor,
                   ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        key: const Key('home_fab'),
-        onPressed: () => _showAddOptionsSheet(context),
-        backgroundColor: const Color(0xFF1E50A2),
-        foregroundColor: Colors.white,
-        child: const Icon(Icons.add),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: Text(
-            todaySummary,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF565862),
-              height: 18 / 13,
+                ),
+              ],
             ),
           ),
         ),
@@ -2165,7 +2273,7 @@ class _EmptyDecksBody extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 260),
               child: const Text(
                 'Download decks from the catalog, import a .rdeck file, '
-                'or tap + to create a new deck.',
+                'or tap + to get started.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
