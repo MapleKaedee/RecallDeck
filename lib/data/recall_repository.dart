@@ -358,6 +358,7 @@ class RecallRepository {
       example: row['example']! as String,
       translation: row['translation']! as String,
       reviewCount: row['review_count']! as int,
+      audioPath: (row['audio_path'] as String?) ?? '',
       dueLabel: dueLabel,
       dueStatus: dueStatus,
       deckName: deckName,
@@ -544,6 +545,7 @@ class RecallRepository {
         state: state,
         intervalDays: row['interval_days']! as int,
         easeFactor: (row['ease_factor']! as num).toDouble(),
+        audioPath: (row['audio_path'] as String?) ?? '',
       );
     }).toList();
   }
@@ -622,6 +624,7 @@ class RecallRepository {
         'interval_days': 0,
         'ease_factor': 2.5,
         'review_count': 0,
+        'audio_path': card.audioPath,
         'created_at': createdAt,
         'updated_at': nowMs,
         'deleted_at': null,
@@ -649,6 +652,7 @@ class RecallRepository {
           'word_class': card.wordClass,
           'example': card.example,
           'translation': card.translation,
+          'audio_path': card.audioPath,
           'updated_at': nowMs,
           'dirty': 1,
         },

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'card_editor_page.dart';
+import 'data/audio_service.dart';
 import 'delete_dialog.dart';
 import 'demo_data.dart';
 import 'formatters.dart';
@@ -17,6 +18,7 @@ class CardBrowserPage extends StatefulWidget {
     this.onCreateCard,
     this.onUpdateCard,
     this.onDeleteCards,
+    this.audioService,
   });
 
   final List<BrowserCard> cards;
@@ -25,6 +27,7 @@ class CardBrowserPage extends StatefulWidget {
   final ValueChanged<BrowserCard>? onCreateCard;
   final ValueChanged<BrowserCard>? onUpdateCard;
   final ValueChanged<Set<String>>? onDeleteCards;
+  final AppAudioService? audioService;
 
   @override
   State<CardBrowserPage> createState() => _CardBrowserPageState();
@@ -121,8 +124,11 @@ class _CardBrowserPageState extends State<CardBrowserPage> {
   Future<void> _openNewCard() async {
     final result = await Navigator.of(context).push<CardEditorResult>(
       MaterialPageRoute(
-        builder: (context) =>
-            CardEditorPage(decks: widget.decks, initialDeckName: _selectedDeck),
+        builder: (context) => CardEditorPage(
+          decks: widget.decks,
+          initialDeckName: _selectedDeck,
+          audioService: widget.audioService,
+        ),
       ),
     );
     if (!mounted || result is! CardEditorSaved) {
@@ -140,7 +146,11 @@ class _CardBrowserPageState extends State<CardBrowserPage> {
   Future<void> _openEditCard(BrowserCard card) async {
     final result = await Navigator.of(context).push<CardEditorResult>(
       MaterialPageRoute(
-        builder: (context) => CardEditorPage(card: card, decks: widget.decks),
+        builder: (context) => CardEditorPage(
+          card: card,
+          decks: widget.decks,
+          audioService: widget.audioService,
+        ),
       ),
     );
     if (!mounted || result == null) {
@@ -499,16 +509,30 @@ class _CardBrowserRow extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      card.term,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        height: 22 / 16,
-                        color: Color(0xFF1B1C22),
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            card.term,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                              height: 22 / 16,
+                              color: Color(0xFF1B1C22),
+                            ),
+                          ),
+                        ),
+                        if (card.audioPath.isNotEmpty) ...[
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.volume_up_outlined,
+                            size: 15,
+                            color: Color(0xFF1E50A2),
+                          ),
+                        ],
+                      ],
                     ),
                     Text(
                       card.reading,

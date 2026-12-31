@@ -10,6 +10,7 @@ import 'config/supabase_config.dart';
 import 'create_deck_dialog.dart';
 import 'data/app_database.dart';
 import 'data/app_updater.dart';
+import 'data/audio_service.dart';
 import 'data/auth_session_store.dart';
 import 'data/catalog_api_client.dart';
 import 'data/cloud_sync_models.dart';
@@ -40,6 +41,7 @@ export 'config/supabase_config.dart';
 export 'create_deck_dialog.dart';
 export 'data/app_database.dart';
 export 'data/app_updater.dart';
+export 'data/audio_service.dart';
 export 'data/auth_session_store.dart';
 export 'data/catalog_api_client.dart';
 export 'data/cloud_sync_models.dart';
@@ -98,6 +100,7 @@ Future<void> main() async {
   final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final appUpdater = isAndroid ? AppUpdater() : null;
   final notificationService = isAndroid ? AppNotificationService() : null;
+  final audioService = isAndroid ? AppAudioService() : null;
   runApp(
     RecallDeckApp(
       decks: const [],
@@ -110,6 +113,7 @@ Future<void> main() async {
       deckFileService: const PlatformDeckFileService(),
       appUpdater: appUpdater,
       notificationService: notificationService,
+      audioService: audioService,
     ),
   );
 }
@@ -127,6 +131,7 @@ class RecallDeckApp extends StatelessWidget {
     this.deckFileService,
     this.appUpdater,
     this.notificationService,
+    this.audioService,
     this.initialStreak,
   });
 
@@ -140,6 +145,7 @@ class RecallDeckApp extends StatelessWidget {
   final DeckFileService? deckFileService;
   final AppUpdater? appUpdater;
   final AppNotificationService? notificationService;
+  final AppAudioService? audioService;
   final StudyStreak? initialStreak;
 
   // This widget is the root of your application.
@@ -163,6 +169,7 @@ class RecallDeckApp extends StatelessWidget {
         deckFileService: deckFileService,
         appUpdater: appUpdater,
         notificationService: notificationService,
+        audioService: audioService,
         initialStreak: initialStreak,
       ),
     );
@@ -184,6 +191,7 @@ class RecallDeckShell extends StatefulWidget {
     this.deckFileService,
     this.appUpdater,
     this.notificationService,
+    this.audioService,
     this.initialStreak,
   });
 
@@ -199,6 +207,7 @@ class RecallDeckShell extends StatefulWidget {
   final DeckFileService? deckFileService;
   final AppUpdater? appUpdater;
   final AppNotificationService? notificationService;
+  final AppAudioService? audioService;
   final StudyStreak? initialStreak;
 
   @override
@@ -742,6 +751,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         builder: (context) => CardEditorPage(
           decks: _decks,
           initialDeckName: deck?.name,
+          audioService: widget.audioService,
         ),
       ),
     );
@@ -830,7 +840,11 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
     if (repo == null) {
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (context) => StudyPage(deck: deck, cards: widget.cards),
+          builder: (context) => StudyPage(
+            deck: deck,
+            cards: widget.cards,
+            audioService: widget.audioService,
+          ),
         ),
       );
       return;
@@ -844,6 +858,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
         builder: (context) => StudyPage(
           deck: deck,
           cards: queue,
+          audioService: widget.audioService,
           onRateCard: (card, rating, durationMs) {
             final cardId = card.id;
             if (cardId == null) {
@@ -1446,6 +1461,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
             onOpenNotifications: widget.notificationService != null
                 ? _openNotificationSettingsDialog
                 : null,
+            audioService: widget.audioService,
             studyStreak: _studyStreak,
             onTapStreak: () =>
                 showStudyStreakDialog(context, streak: _studyStreak),
@@ -1484,6 +1500,7 @@ class _RecallDeckShellState extends State<RecallDeckShell> {
             cards: _browserCards,
             decks: _decks,
             drawer: sidebar,
+            audioService: widget.audioService,
             onCreateCard: _handleCreateCard,
             onUpdateCard: _handleUpdateCard,
             onDeleteCards: _handleDeleteCards,
@@ -1652,6 +1669,7 @@ class HomePage extends StatefulWidget {
     this.onDismissUpdateBanner,
     this.onCheckForUpdates,
     this.onOpenNotifications,
+    this.audioService,
     this.studyStreak = StudyStreak.empty,
     this.onTapStreak,
     this.onOpenDeck,
@@ -1681,6 +1699,7 @@ class HomePage extends StatefulWidget {
   final VoidCallback? onDismissUpdateBanner;
   final VoidCallback? onCheckForUpdates;
   final VoidCallback? onOpenNotifications;
+  final AppAudioService? audioService;
   final StudyStreak studyStreak;
   final VoidCallback? onTapStreak;
   final ValueChanged<Deck>? onOpenDeck;
@@ -2280,6 +2299,7 @@ class _HomePageState extends State<HomePage> {
                             return DeckRow(
                               deck: deck,
                               cards: widget.cards,
+                              audioService: widget.audioService,
                               onTap: widget.onOpenDeck == null
                                   ? null
                                   : () => widget.onOpenDeck!(deck),
@@ -2577,12 +2597,14 @@ class DeckRow extends StatelessWidget {
     super.key,
     required this.deck,
     this.cards = demoCards,
+    this.audioService,
     this.onTap,
     this.onLongPress,
   });
 
   final Deck deck;
   final List<StudyCard> cards;
+  final AppAudioService? audioService;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -2596,7 +2618,11 @@ class DeckRow extends StatelessWidget {
             Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (context) => StudyPage(deck: deck, cards: cards),
+                builder: (context) => StudyPage(
+                  deck: deck,
+                  cards: cards,
+                  audioService: audioService,
+                ),
               ),
             );
           },
@@ -2663,12 +2689,15 @@ class CountCell extends StatelessWidget {
   }
 }
 
+enum _StudyPlaybackKind { none, card, voiceCheck }
+
 class StudyPage extends StatefulWidget {
   const StudyPage({
     super.key,
     required this.deck,
     required this.cards,
     this.onRateCard,
+    this.audioService,
   });
 
   final Deck deck;
@@ -2679,6 +2708,7 @@ class StudyPage extends StatefulWidget {
     int durationMs,
   )?
   onRateCard;
+  final AppAudioService? audioService;
 
   @override
   State<StudyPage> createState() => _StudyPageState();
@@ -2689,23 +2719,250 @@ class _StudyPageState extends State<StudyPage> {
   bool showAnswer = false;
   int index = 0;
 
+  StreamSubscription<String>? _playbackSub;
+  Timer? _recordTimer;
+  bool _isRecordingVoice = false;
+  int _recordSeconds = 0;
+  String? _voiceCheckPath;
+  _StudyPlaybackKind _playbackKind = _StudyPlaybackKind.none;
+  String? _audioNotice;
+  bool _showOpenSettings = false;
+
   @override
   void initState() {
     super.initState();
     if (widget.cards.isNotEmpty) {
       _stopwatch.start();
     }
+    _bindPlaybackListener(widget.audioService);
+  }
+
+  void _bindPlaybackListener(AppAudioService? service) {
+    _playbackSub?.cancel();
+    _playbackSub = null;
+    if (service == null) {
+      return;
+    }
+    _playbackSub = service.onPlaybackCompleted.listen((_) {
+      if (!mounted) {
+        return;
+      }
+      if (_playbackKind != _StudyPlaybackKind.none) {
+        setState(() {
+          _playbackKind = _StudyPlaybackKind.none;
+        });
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant StudyPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.audioService != oldWidget.audioService) {
+      _bindPlaybackListener(widget.audioService);
+    }
   }
 
   @override
   void dispose() {
     _stopwatch.stop();
+    _recordTimer?.cancel();
+    _playbackSub?.cancel();
+    final service = widget.audioService;
+    if (service != null) {
+      if (_isRecordingVoice) {
+        unawaited(service.stopRecording());
+      }
+      if (_playbackKind != _StudyPlaybackKind.none) {
+        unawaited(service.stopPlayback());
+      }
+      final tempPath = _voiceCheckPath;
+      if (tempPath != null && tempPath.isNotEmpty) {
+        unawaited(service.deleteAudioFile(tempPath));
+      }
+    }
     super.dispose();
+  }
+
+  String _formatRecordSeconds(int totalSeconds) {
+    final mins = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  Future<void> _cleanupCardAudio() async {
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    final service = widget.audioService;
+    final oldVoicePath = _voiceCheckPath;
+    _isRecordingVoice = false;
+    _recordSeconds = 0;
+    _voiceCheckPath = null;
+    _playbackKind = _StudyPlaybackKind.none;
+    _audioNotice = null;
+    _showOpenSettings = false;
+    if (service == null) {
+      return;
+    }
+    await service.stopRecording();
+    await service.stopPlayback();
+    if (oldVoicePath != null && oldVoicePath.isNotEmpty) {
+      await service.deleteAudioFile(oldVoicePath);
+    }
+  }
+
+  Future<void> _toggleCardAudio(StudyCard card) async {
+    final service = widget.audioService;
+    if (service == null || card.audioPath.isEmpty) {
+      return;
+    }
+    if (_isRecordingVoice) {
+      await _stopVoiceCheckRecording();
+    }
+    if (_playbackKind == _StudyPlaybackKind.card) {
+      await service.stopPlayback();
+      if (mounted) {
+        setState(() => _playbackKind = _StudyPlaybackKind.none);
+      }
+      return;
+    }
+    final started = await service.startPlayback(card.audioPath);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _playbackKind = started
+          ? _StudyPlaybackKind.card
+          : _StudyPlaybackKind.none;
+      _audioNotice = started ? null : 'Audio file could not be played.';
+      _showOpenSettings = false;
+    });
+  }
+
+  Future<void> _toggleVoiceCheckRecording() async {
+    final service = widget.audioService;
+    if (service == null) {
+      return;
+    }
+    if (_isRecordingVoice) {
+      await _stopVoiceCheckRecording();
+      return;
+    }
+    if (_playbackKind != _StudyPlaybackKind.none) {
+      await service.stopPlayback();
+      if (mounted) {
+        setState(() => _playbackKind = _StudyPlaybackKind.none);
+      }
+    }
+    final result = await service.startRecording(temporary: true);
+    if (!mounted) {
+      if (result.started) {
+        unawaited(service.stopRecording());
+      }
+      return;
+    }
+    if (!result.started) {
+      final status = result.permissionDenied
+          ? await service.getPermissionStatus()
+          : MicrophonePermissionStatus.unsupported;
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _audioNotice =
+            result.errorMessage ??
+            'Microphone permission is required to record audio.';
+        _showOpenSettings =
+            result.permissionDenied &&
+            status == MicrophonePermissionStatus.permanentlyDenied;
+      });
+      return;
+    }
+    _recordTimer?.cancel();
+    setState(() {
+      _isRecordingVoice = true;
+      _recordSeconds = 0;
+      _audioNotice = null;
+      _showOpenSettings = false;
+    });
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isRecordingVoice) {
+        return;
+      }
+      setState(() {
+        _recordSeconds++;
+      });
+    });
+  }
+
+  Future<void> _stopVoiceCheckRecording() async {
+    final service = widget.audioService;
+    if (service == null || !_isRecordingVoice) {
+      return;
+    }
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    final previousPath = _voiceCheckPath;
+    final recordedPath = await service.stopRecording();
+    if (!mounted) {
+      return;
+    }
+    if (recordedPath == null || recordedPath.isEmpty) {
+      setState(() {
+        _isRecordingVoice = false;
+        _recordSeconds = 0;
+        _audioNotice = 'Recording was too short. Please try again.';
+        _showOpenSettings = false;
+      });
+      return;
+    }
+    if (previousPath != null &&
+        previousPath.isNotEmpty &&
+        previousPath != recordedPath) {
+      unawaited(service.deleteAudioFile(previousPath));
+    }
+    setState(() {
+      _isRecordingVoice = false;
+      _recordSeconds = 0;
+      _voiceCheckPath = recordedPath;
+      _audioNotice = null;
+      _showOpenSettings = false;
+    });
+  }
+
+  Future<void> _toggleVoiceCheckPlayback() async {
+    final service = widget.audioService;
+    final path = _voiceCheckPath;
+    if (service == null || path == null || path.isEmpty) {
+      return;
+    }
+    if (_isRecordingVoice) {
+      await _stopVoiceCheckRecording();
+    }
+    if (_playbackKind == _StudyPlaybackKind.voiceCheck) {
+      await service.stopPlayback();
+      if (mounted) {
+        setState(() => _playbackKind = _StudyPlaybackKind.none);
+      }
+      return;
+    }
+    final started = await service.startPlayback(path);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _playbackKind = started
+          ? _StudyPlaybackKind.voiceCheck
+          : _StudyPlaybackKind.none;
+      _audioNotice = started ? null : 'Recorded clip could not be played.';
+      _showOpenSettings = false;
+    });
   }
 
   Future<void> _rate(ReviewRating rating) async {
     final elapsedMs = _stopwatch.elapsedMilliseconds;
     final card = widget.cards[index];
+    await _cleanupCardAudio();
     final callback = widget.onRateCard;
     if (callback != null && card.id != null) {
       await callback(card, rating, elapsedMs);
@@ -2746,6 +3003,11 @@ class _StudyPageState extends State<StudyPage> {
       return FinishedView(deck: widget.deck);
     }
     final card = widget.cards[index];
+    final hasAudioService = widget.audioService != null;
+    final hasCardAudio = hasAudioService && card.audioPath.isNotEmpty;
+    final hasVoiceCheck =
+        _voiceCheckPath != null && _voiceCheckPath!.isNotEmpty;
+
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.deck.name),
@@ -2803,6 +3065,7 @@ class _StudyPageState extends State<StudyPage> {
             child: Padding(
               padding: EdgeInsets.all(12),
               child: Container(
+                width: double.infinity,
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(12),
@@ -2810,22 +3073,216 @@ class _StudyPageState extends State<StudyPage> {
                 ),
                 child: Column(
                   children: [
-                    SizedBox(height: 136),
-                    Opacity(
-                      opacity: showAnswer ? 1 : 0,
-                      child: Text(
-                        card.reading,
-                        style: TextStyle(
-                          fontSize: 16,
-                          color: Color(0xFF565862),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 24,
+                        ),
+                        child: Column(
+                          children: [
+                            const SizedBox(height: 56),
+                            Opacity(
+                              opacity: showAnswer ? 1 : 0,
+                              child: Text(
+                                card.reading,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  color: Color(0xFF565862),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              card.term,
+                              style: const TextStyle(
+                                fontSize: 72,
+                                color: Color(0xFF1B1C22),
+                              ),
+                            ),
+                            if (hasCardAudio) ...[
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                key: const Key('study_play_card_audio'),
+                                onPressed: () => _toggleCardAudio(card),
+                                icon: Icon(
+                                  _playbackKind == _StudyPlaybackKind.card
+                                      ? Icons.stop_outlined
+                                      : Icons.volume_up_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  _playbackKind == _StudyPlaybackKind.card
+                                      ? 'Stop'
+                                      : 'Play audio',
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF1E50A2),
+                                  side: const BorderSide(
+                                    color: Color(0xFFDCD8CC),
+                                  ),
+                                  backgroundColor: const Color(0xFFF7F5EF),
+                                  minimumSize: const Size(0, 40),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (showAnswer) AnswerDetails(card: card),
+                          ],
                         ),
                       ),
                     ),
-                    Text(
-                      card.term,
-                      style: TextStyle(fontSize: 72, color: Color(0xFF1B1C22)),
-                    ),
-                    if (showAnswer) AnswerDetails(card: card),
+                    if (hasAudioService)
+                      Container(
+                        key: const Key('study_voice_check_bar'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFF7F5EF),
+                          border: Border(
+                            top: BorderSide(color: Color(0xFFDCD8CC)),
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            bottom: Radius.circular(11),
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                OutlinedButton.icon(
+                                  key: const Key('study_record_voice_button'),
+                                  onPressed: _toggleVoiceCheckRecording,
+                                  icon: Icon(
+                                    _isRecordingVoice
+                                        ? Icons.stop_circle_outlined
+                                        : Icons.mic_outlined,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    _isRecordingVoice
+                                        ? 'Stop (${_formatRecordSeconds(_recordSeconds)})'
+                                        : 'Record voice',
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: _isRecordingVoice
+                                        ? const Color(0xFFBE3119)
+                                        : const Color(0xFF1E50A2),
+                                    side: BorderSide(
+                                      color: _isRecordingVoice
+                                          ? const Color(0xFFBE3119)
+                                          : const Color(0xFFDCD8CC),
+                                    ),
+                                    backgroundColor: Colors.white,
+                                    minimumSize: const Size(0, 38),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(19),
+                                    ),
+                                  ),
+                                ),
+                                if (hasVoiceCheck && !_isRecordingVoice)
+                                  FilledButton.icon(
+                                    key: const Key('study_replay_voice_button'),
+                                    onPressed: _toggleVoiceCheckPlayback,
+                                    icon: Icon(
+                                      _playbackKind ==
+                                              _StudyPlaybackKind.voiceCheck
+                                          ? Icons.stop_outlined
+                                          : Icons.play_arrow_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      _playbackKind ==
+                                              _StudyPlaybackKind.voiceCheck
+                                          ? 'Stop'
+                                          : 'Replay',
+                                    ),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: const Color(0xFF1E50A2),
+                                      foregroundColor: Colors.white,
+                                      minimumSize: const Size(0, 38),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(19),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (_audioNotice != null) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                key: const Key('study_audio_permission_notice'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFDF2F0),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: const Border(
+                                    left: BorderSide(
+                                      color: Color(0xFFBE3119),
+                                      width: 3,
+                                    ),
+                                  ),
+                                ),
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  children: [
+                                    Text(
+                                      _audioNotice!,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        height: 15 / 11,
+                                        color: Color(0xFF8C2312),
+                                      ),
+                                    ),
+                                    if (_showOpenSettings)
+                                      TextButton(
+                                        key: const Key(
+                                          'study_audio_open_settings',
+                                        ),
+                                        onPressed: () => widget.audioService
+                                            ?.openAppSettings(),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: const Color(
+                                            0xFF1E50A2,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                          minimumSize: const Size(0, 28),
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        child: const Text(
+                                          'Open settings',
+                                          style: TextStyle(fontSize: 11),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),

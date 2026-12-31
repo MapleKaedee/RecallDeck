@@ -19,6 +19,9 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var pendingMicrophonePermissionResult: MethodChannel.Result? = null
+    private var audioController: AudioRecorderPlayer? = null
+    private var audioMethodChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -239,6 +242,111 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        val controller = audioController ?: AudioRecorderPlayer(applicationContext).also {
+            audioController = it
+        }
+        val audioChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            AUDIO_CHANNEL,
+        )
+        audioMethodChannel = audioChannel
+        audioChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getMicrophonePermissionStatus" -> {
+                    result.success(getMicrophonePermissionStatus())
+                }
+
+                "requestMicrophonePermission" -> {
+                    if (controller.hasMicrophonePermission()) {
+                        result.success("granted")
+                        return@setMethodCallHandler
+                    }
+                    if (pendingMicrophonePermissionResult != null) {
+                        result.error(
+                            "IN_PROGRESS",
+                            "A microphone permission request is already in progress.",
+                            null,
+                        )
+                        return@setMethodCallHandler
+                    }
+                    getSharedPreferences(ReminderScheduler.PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_MICROPHONE_PERMISSION_REQUESTED, true)
+                        .apply()
+                    pendingMicrophonePermissionResult = result
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        MICROPHONE_PERMISSION_REQUEST_CODE,
+                    )
+                }
+
+                "openAppSettings" -> {
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName"),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SETTINGS_ERROR", e.message, null)
+                    }
+                }
+
+                "startRecording" -> {
+                    val temporary = call.argument<Boolean>("temporary") ?: false
+                    val (status, path) = controller.startRecording(temporary)
+                    result.success(
+                        mapOf(
+                            "status" to status,
+                            "path" to path,
+                        ),
+                    )
+                }
+
+                "stopRecording" -> {
+                    result.success(controller.stopRecording())
+                }
+
+                "startPlayback" -> {
+                    val path = call.argument<String>("path")?.trim().orEmpty()
+                    if (path.isEmpty()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val started = controller.startPlayback(path) { finishedPath ->
+                        runOnUiThread {
+                            audioMethodChannel?.invokeMethod(
+                                "onPlaybackCompleted",
+                                mapOf("path" to finishedPath),
+                            )
+                        }
+                    }
+                    result.success(started)
+                }
+
+                "stopPlayback" -> {
+                    controller.stopPlayback()
+                    result.success(true)
+                }
+
+                "deleteAudioFile" -> {
+                    val path = call.argument<String>("path")?.trim().orEmpty()
+                    result.success(controller.deleteAudioFile(path))
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        audioController?.release()
+        audioMethodChannel?.setMethodCallHandler(null)
+        audioMethodChannel = null
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(
@@ -259,6 +367,24 @@ class MainActivity : FlutterActivity() {
                             this,
                             Manifest.permission.POST_NOTIFICATIONS,
                         ) -> "denied"
+                    else -> "permanently_denied"
+                }
+                pending.success(status)
+            }
+            return
+        }
+        if (requestCode == MICROPHONE_PERMISSION_REQUEST_CODE) {
+            val pending = pendingMicrophonePermissionResult
+            pendingMicrophonePermissionResult = null
+            if (pending != null) {
+                val granted = grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+                val status = when {
+                    granted -> "granted"
+                    ActivityCompat.shouldShowRequestPermissionRationale(
+                        this,
+                        Manifest.permission.RECORD_AUDIO,
+                    ) -> "denied"
                     else -> "permanently_denied"
                 }
                 pending.success(status)
@@ -297,9 +423,34 @@ class MainActivity : FlutterActivity() {
         return if (alreadyRequested) "permanently_denied" else "not_determined"
     }
 
+    private fun getMicrophonePermissionStatus(): String {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            return "granted"
+        }
+        if (ActivityCompat.shouldShowRequestPermissionRationale(
+                this,
+                Manifest.permission.RECORD_AUDIO,
+            )
+        ) {
+            return "denied"
+        }
+        val alreadyRequested = getSharedPreferences(
+            ReminderScheduler.PREFS_NAME,
+            Context.MODE_PRIVATE,
+        ).getBoolean(KEY_MICROPHONE_PERMISSION_REQUESTED, false)
+        return if (alreadyRequested) "permanently_denied" else "not_determined"
+    }
+
     companion object {
         private const val UPDATER_CHANNEL = "com.maplekaedee.recalldeck/updater"
         private const val NOTIFICATIONS_CHANNEL = "com.maplekaedee.recalldeck/notifications"
+        private const val AUDIO_CHANNEL = "com.maplekaedee.recalldeck/audio"
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 4001
+        private const val MICROPHONE_PERMISSION_REQUEST_CODE = 4002
+        private const val KEY_MICROPHONE_PERMISSION_REQUESTED = "microphone_permission_requested"
     }
 }

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import 'data/audio_service.dart';
 import 'delete_dialog.dart';
 import 'demo_data.dart';
 import 'formatters.dart';
@@ -29,11 +32,13 @@ class CardEditorPage extends StatefulWidget {
     this.card,
     this.decks = demoDecks,
     this.initialDeckName,
+    this.audioService,
   });
 
   final BrowserCard? card;
   final List<Deck> decks;
   final String? initialDeckName;
+  final AppAudioService? audioService;
 
   bool get isEditing => card != null;
 
@@ -58,6 +63,18 @@ class _CardEditorPageState extends State<CardEditorPage> {
 
   late final List<String> _deckOptions;
   late String _selectedDeck;
+
+  late final String _initialAudioPath;
+  late String _audioPath;
+  final List<String> _newlyRecordedPaths = <String>[];
+  bool _didSave = false;
+  bool _isRecording = false;
+  bool _isPlaying = false;
+  int _recordSeconds = 0;
+  Timer? _recordTimer;
+  StreamSubscription<String>? _playbackSub;
+  String? _audioNotice;
+  bool _showOpenSettings = false;
 
   @override
   void initState() {
@@ -92,10 +109,56 @@ class _CardEditorPageState extends State<CardEditorPage> {
     }
     _deckOptions = options;
     _selectedDeck = defaultDeck;
+
+    _initialAudioPath = card?.audioPath ?? '';
+    _audioPath = _initialAudioPath;
+    _bindPlaybackListener(widget.audioService);
+  }
+
+  void _bindPlaybackListener(AppAudioService? service) {
+    _playbackSub?.cancel();
+    _playbackSub = null;
+    if (service == null) {
+      return;
+    }
+    _playbackSub = service.onPlaybackCompleted.listen((completedPath) {
+      if (!mounted) {
+        return;
+      }
+      if (_isPlaying && (completedPath.isEmpty || completedPath == _audioPath)) {
+        setState(() {
+          _isPlaying = false;
+        });
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant CardEditorPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.audioService != oldWidget.audioService) {
+      _bindPlaybackListener(widget.audioService);
+    }
   }
 
   @override
   void dispose() {
+    _recordTimer?.cancel();
+    _playbackSub?.cancel();
+    final service = widget.audioService;
+    if (service != null) {
+      if (_isRecording) {
+        unawaited(service.stopRecording());
+      }
+      if (_isPlaying) {
+        unawaited(service.stopPlayback());
+      }
+      if (!_didSave) {
+        for (final path in _newlyRecordedPaths) {
+          unawaited(service.deleteAudioFile(path));
+        }
+      }
+    }
     _termController.dispose();
     _readingController.dispose();
     _meaningController.dispose();
@@ -109,6 +172,145 @@ class _CardEditorPageState extends State<CardEditorPage> {
     super.dispose();
   }
 
+  String _formatDuration(int totalSeconds) {
+    final mins = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  Future<void> _startRecording() async {
+    final service = widget.audioService;
+    if (service == null || _isRecording) {
+      return;
+    }
+    if (_isPlaying) {
+      await service.stopPlayback();
+      if (mounted) {
+        setState(() => _isPlaying = false);
+      }
+    }
+    setState(() {
+      _audioNotice = null;
+      _showOpenSettings = false;
+    });
+    final result = await service.startRecording(temporary: false);
+    if (!mounted) {
+      if (result.started) {
+        unawaited(service.stopRecording());
+      }
+      return;
+    }
+    if (!result.started) {
+      final status = result.permissionDenied
+          ? await service.getPermissionStatus()
+          : MicrophonePermissionStatus.unsupported;
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _audioNotice =
+            result.errorMessage ??
+            'Microphone permission is required to record audio.';
+        _showOpenSettings =
+            result.permissionDenied &&
+            status == MicrophonePermissionStatus.permanentlyDenied;
+      });
+      return;
+    }
+    _recordTimer?.cancel();
+    setState(() {
+      _isRecording = true;
+      _recordSeconds = 0;
+      _audioNotice = null;
+      _showOpenSettings = false;
+    });
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isRecording) {
+        return;
+      }
+      setState(() {
+        _recordSeconds++;
+      });
+    });
+  }
+
+  Future<void> _stopRecording() async {
+    final service = widget.audioService;
+    if (service == null || !_isRecording) {
+      return;
+    }
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    final recordedPath = await service.stopRecording();
+    if (!mounted) {
+      return;
+    }
+    if (recordedPath == null || recordedPath.isEmpty) {
+      setState(() {
+        _isRecording = false;
+        _recordSeconds = 0;
+        _audioNotice = 'Recording was too short. Please try again.';
+        _showOpenSettings = false;
+      });
+      return;
+    }
+    _newlyRecordedPaths.add(recordedPath);
+    setState(() {
+      _isRecording = false;
+      _recordSeconds = 0;
+      _audioPath = recordedPath;
+      _audioNotice = null;
+      _showOpenSettings = false;
+    });
+  }
+
+  Future<void> _togglePlayback() async {
+    final service = widget.audioService;
+    if (service == null || _audioPath.isEmpty) {
+      return;
+    }
+    if (_isPlaying) {
+      await service.stopPlayback();
+      if (mounted) {
+        setState(() => _isPlaying = false);
+      }
+      return;
+    }
+    final started = await service.startPlayback(_audioPath);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isPlaying = started;
+      if (!started) {
+        _audioNotice = 'Audio file could not be played.';
+        _showOpenSettings = false;
+      } else {
+        _audioNotice = null;
+        _showOpenSettings = false;
+      }
+    });
+  }
+
+  Future<void> _removeAudio() async {
+    final service = widget.audioService;
+    if (service == null) {
+      return;
+    }
+    if (_isPlaying) {
+      await service.stopPlayback();
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isPlaying = false;
+      _audioPath = '';
+      _audioNotice = null;
+      _showOpenSettings = false;
+    });
+  }
+
   String? _requiredValidator(String? value) {
     if (value == null || value.trim().isEmpty) {
       return 'Required';
@@ -116,10 +318,32 @@ class _CardEditorPageState extends State<CardEditorPage> {
     return null;
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
+    final service = widget.audioService;
+    if (service != null && _isRecording) {
+      await _stopRecording();
+      if (!mounted) {
+        return;
+      }
+    }
+    if (service != null && _isPlaying) {
+      await service.stopPlayback();
+    }
+    if (service != null) {
+      for (final path in _newlyRecordedPaths) {
+        if (path != _audioPath) {
+          unawaited(service.deleteAudioFile(path));
+        }
+      }
+      if (_initialAudioPath.isNotEmpty && _initialAudioPath != _audioPath) {
+        unawaited(service.deleteAudioFile(_initialAudioPath));
+      }
+    }
+    _didSave = true;
+
     final term = _termController.text.trim();
     final reading = _readingController.text.trim();
     final meaning = _meaningController.text.trim();
@@ -135,6 +359,7 @@ class _CardEditorPageState extends State<CardEditorPage> {
             meaning: meaning,
             example: example,
             translation: translation,
+            audioPath: _audioPath,
           )
         : BrowserCard(
             id: 'new_${++_generatedCardSeq}',
@@ -147,8 +372,12 @@ class _CardEditorPageState extends State<CardEditorPage> {
             dueLabel: 'New',
             dueStatus: CardDueStatus.newCard,
             reviewCount: 0,
+            audioPath: _audioPath,
           );
 
+    if (!mounted) {
+      return;
+    }
     Navigator.of(context).pop(CardEditorSaved(savedCard));
   }
 
@@ -167,6 +396,9 @@ class _CardEditorPageState extends State<CardEditorPage> {
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.isEditing;
+    final hasAudioService = widget.audioService != null;
+    final hasAudio = _audioPath.isNotEmpty;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF7F5EF),
       appBar: AppBar(
@@ -336,6 +568,188 @@ class _CardEditorPageState extends State<CardEditorPage> {
                   focusNode: _translationFocus,
                   textInputAction: TextInputAction.done,
                 ),
+                if (hasAudioService) ...[
+                  const SizedBox(height: 24),
+                  Container(
+                    key: const Key('card_audio_section'),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFDCD8CC)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.mic_none_outlined,
+                              size: 18,
+                              color: Color(0xFF1E50A2),
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Audio (optional)',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1B1C22),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _isRecording
+                                  ? 'Recording · ${_formatDuration(_recordSeconds)}'
+                                  : hasAudio
+                                  ? 'Recorded'
+                                  : 'Tap mic to record',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: _isRecording
+                                    ? const Color(0xFFBE3119)
+                                    : hasAudio
+                                    ? const Color(0xFF1E6B45)
+                                    : const Color(0xFF565862),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        if (_isRecording)
+                          FilledButton.icon(
+                            key: const Key('card_audio_stop_record_button'),
+                            onPressed: _stopRecording,
+                            icon: const Icon(Icons.stop_circle_outlined),
+                            label: Text(
+                              'Stop recording (${_formatDuration(_recordSeconds)})',
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFBE3119),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(0, 44),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          )
+                        else if (!hasAudio)
+                          OutlinedButton.icon(
+                            key: const Key('card_audio_record_button'),
+                            onPressed: _startRecording,
+                            icon: const Icon(Icons.mic_outlined),
+                            label: const Text('Record audio'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF1E50A2),
+                              side: const BorderSide(color: Color(0xFFDCD8CC)),
+                              backgroundColor: const Color(0xFFF7F5EF),
+                              minimumSize: const Size(0, 44),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          )
+                        else
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  key: const Key('card_audio_play_button'),
+                                  onPressed: _togglePlayback,
+                                  icon: Icon(
+                                    _isPlaying
+                                        ? Icons.stop_outlined
+                                        : Icons.play_arrow_outlined,
+                                  ),
+                                  label: Text(
+                                    _isPlaying ? 'Stop' : 'Play audio',
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF1E50A2),
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 44),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              IconButton(
+                                key: const Key('card_audio_rerecord_button'),
+                                tooltip: 'Record again',
+                                onPressed: _startRecording,
+                                icon: const Icon(
+                                  Icons.mic_outlined,
+                                  color: Color(0xFF1E50A2),
+                                ),
+                              ),
+                              IconButton(
+                                key: const Key('card_audio_delete_button'),
+                                tooltip: 'Remove audio',
+                                onPressed: _removeAudio,
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  color: Color(0xFFBE3119),
+                                ),
+                              ),
+                            ],
+                          ),
+                        if (_audioNotice != null) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            key: const Key('card_audio_permission_notice'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFDF2F0),
+                              borderRadius: BorderRadius.circular(6),
+                              border: const Border(
+                                left: BorderSide(
+                                  color: Color(0xFFBE3119),
+                                  width: 3,
+                                ),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _audioNotice!,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    height: 17 / 12,
+                                    color: Color(0xFF8C2312),
+                                  ),
+                                ),
+                                if (_showOpenSettings) ...[
+                                  const SizedBox(height: 4),
+                                  TextButton(
+                                    key: const Key('card_audio_open_settings'),
+                                    onPressed: () =>
+                                        widget.audioService?.openAppSettings(),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: const Color(0xFF1E50A2),
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: const Size(0, 32),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text('Open settings'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 if (isEditing) ...[
                   const SizedBox(height: 20),
                   Text(

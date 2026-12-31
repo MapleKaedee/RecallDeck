@@ -40,6 +40,7 @@ class StudyCard {
   final CardState state;
   final int intervalDays;
   final double easeFactor;
+  final String audioPath;
 
   const StudyCard({
     this.id,
@@ -52,6 +53,7 @@ class StudyCard {
     this.state = CardState.newCard,
     this.intervalDays = 0,
     this.easeFactor = 2.5,
+    this.audioPath = '',
   });
 }
 
@@ -69,6 +71,7 @@ class BrowserCard {
   final String example;
   final String translation;
   final int reviewCount;
+  final String audioPath;
 
   const BrowserCard({
     required this.id,
@@ -82,6 +85,7 @@ class BrowserCard {
     this.example = '',
     this.translation = '',
     this.reviewCount = 0,
+    this.audioPath = '',
   });
 
   factory BrowserCard.fromCatalogJson(
@@ -119,6 +123,7 @@ class BrowserCard {
     String? example,
     String? translation,
     int? reviewCount,
+    String? audioPath,
   }) {
     return BrowserCard(
       id: id ?? this.id,
@@ -132,6 +137,7 @@ class BrowserCard {
       example: example ?? this.example,
       translation: translation ?? this.translation,
       reviewCount: reviewCount ?? this.reviewCount,
+      audioPath: audioPath ?? this.audioPath,
     );
   }
 }

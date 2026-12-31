@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
   static const databaseName = 'recalldeck.db';
-  static const databaseVersion = 3;
+  static const databaseVersion = 4;
 
   static String deterministicDeckSyncId({
     required String name,
@@ -83,6 +83,7 @@ class AppDatabase {
         interval_days INTEGER NOT NULL DEFAULT 0,
         ease_factor REAL NOT NULL DEFAULT 2.5,
         review_count INTEGER NOT NULL DEFAULT 0,
+        audio_path TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL DEFAULT 0,
         deleted_at INTEGER,
@@ -132,6 +133,9 @@ class AppDatabase {
     }
     if (oldVersion < 3) {
       await _upgradeToV3(db);
+    }
+    if (oldVersion < 4) {
+      await _upgradeToV4(db);
     }
   }
 
@@ -279,5 +283,16 @@ class AppDatabase {
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_review_logs_sync_id ON review_logs(sync_id)',
     );
     await _createSyncStateTable(db);
+  }
+
+  static Future<void> _upgradeToV4(Database db) async {
+    final cardCols = await _columnNames(db, 'cards');
+    await _addColumnIfMissing(
+      db,
+      'cards',
+      cardCols,
+      'audio_path',
+      "TEXT NOT NULL DEFAULT ''",
+    );
   }
 }
